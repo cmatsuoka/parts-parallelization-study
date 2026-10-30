@@ -119,13 +119,15 @@ Build the **precedence graph** `G = (V, E)`:
   2. **Dependency edges** — from `after` via `dependency_prerequisite_step()`:
      `p.STAGE → q.BUILD` (or `p.BUILD → q.BUILD` / `p.OVERLAY → q.BUILD` in the ST-158
      overlay cases).
-  3. **Data edges** — inferred from the resources an action reads and writes: an action
-     that *reads* a resource must be ordered after any action that *writes* it.
+   3. **Conflict edges** — inferred from the resources an action reads and writes. Every
+      conflicting read/write, write/read, or write/write pair needs either a precedence
+      edge or a proof that the two operations commute. Non-commuting pairs are oriented
+      using the serial baseline.
 
 A parallel schedule is **conflict-serializable** iff `G` is acyclic.
 
 *Proof sketch:* acyclicity gives a topological order; that order is a legal serial
-lifecycle order because it respects step edges, dependency edges and data edges.
+lifecycle order because it respects step edges, dependency edges and conflict edges.
 
 T1 is *cheap and static*: the graph can be computed from the parts specification plus
 the planned actions, and acyclicity can be checked without running anything.
@@ -136,8 +138,8 @@ T1 says the parallel schedule corresponds to *some* serial order. To conclude "t
 result as the serial version", the result must also be *independent of the order in
 which independent actions are performed*.
 
-Formally: for any two actions `a`, `b` that are **independent** (neither reads what the
-other writes, and they touch disjoint private resources), we need
+Formally: for any two actions `a`, `b` that are **independent** (they have no read/write,
+write/read, or write/write conflict, and they touch disjoint private resources), we need
 
 ```
 state(a ; b) = state(b ; a)
@@ -156,7 +158,10 @@ advisory. T2 therefore drives *redesign requirements* on the parallel version:
   result of a **merge** step. A merge of disjoint path sets is a pure union and hence
   commutative — T2 then holds by construction, conditional on the collision check
   passing.
-- **PRIME**: same treatment.
+- **PRIME**: cannot be a simple merge of per-part stage outputs. A part's `prime-files`
+  selects paths from the shared stage tree, including paths staged by another part. It
+  must instead select from a stable shared-stage snapshot, followed by a merge of the
+  selected outputs, or retain a serial shared-tree phase.
 - **Overlay**: T2 cannot hold — the stack is ordered by construction. The honest
   statement is that overlay parts are *not* parallelisable, and the model must encode
   that as a hard constraint rather than pretend otherwise.

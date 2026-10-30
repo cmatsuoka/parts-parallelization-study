@@ -183,8 +183,12 @@ separate **merge** step unions the per-part trees into the shared stage tree.
   exists with different content", so the merge is a **pure function of its inputs**
   (`craft_parts/executor/migration.py:110-128`).
 
-`PRIME` needs the same treatment: a per-part prime tree and a merge into the shared
-prime tree.
+`PRIME` cannot use the same per-part-content treatment. Its file set is selected using
+the current part's `prime-files`, but the source is the **shared** stage tree
+(`craft_parts/executor/step_handler.py:304-365`), so one part may prime a path staged by
+another. A parallel design must first provide a stable shared-stage snapshot, then allow
+per-part selection into private prime trees and merge those selected outputs. Retaining a
+serial shared-tree PRIME phase is the compatible alternative.
 
 ### 6.2 The hard-link aliasing
 

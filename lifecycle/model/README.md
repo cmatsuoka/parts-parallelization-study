@@ -1,14 +1,18 @@
-# Model: a checked minimal example
+# Model: a checked minimal example, and a model of the current implementation
 
-A small TLA+ model of the craft-parts lifecycle's essential shape, used to validate the
-approach described in [../formalization.md](../formalization.md). It is **not** the
-lifecycle model — it is the smallest model that reproduces the phenomenon the project
-cares about, so that the modelling approach can be checked before the real work starts.
+Two TLA+ models, both checkable with TLC.
 
-## The model
+| Model | Purpose |
+|---|---|
+| [`LifecycleMini.tla`](LifecycleMini.tla) | A *minimal* model of the lifecycle's essential shape — two parts, a shared stage tree — used to validate the modelling approach before the real work started. |
+| [`CurrentLifecycle.tla`](CurrentLifecycle.tla) | A *faithful* model of the craft-parts **planner as implemented today**, conformance-tested against the real `craft_parts` sequencer. This is the discovery artefact the lifecycle DSL's vocabulary is derived from. |
 
-`LifecycleMini.tla` models two parts, `P1` and `P2`, each with a `BUILD` and a `STAGE`
-step, and a **shared stage tree** — a set of `<<path, content>>` pairs.
+---
+
+## 1. `LifecycleMini` — the minimal example
+
+A small model of two parts, `P1` and `P2`, each with a `BUILD` and a `STAGE` step,
+and a **shared stage tree** — a set of `<<path, content>>` pairs.
 
 Three pieces carry the argument:
 
@@ -22,15 +26,21 @@ Three pieces carry the argument:
 the serial result. The parallel execution is `Spec`, which lets *any* enabled action
 fire.
 
-## The constant that matters
+The constant `Shared` controls whether the two parts stage to the same path:
 
-`Shared` controls whether the two parts stage to the same path:
+- `Shared = FALSE` — the parts stage to **disjoint** paths.
+- `Shared = TRUE` — both parts stage distinct contents to the **same** path. This is the
+  destructive last-writer-wins case represented by the model.
 
-- `Shared = FALSE` — the parts stage to **disjoint** paths. This is the case the
-  collision check is supposed to guarantee.
-- `Shared = TRUE` — both parts stage to the **same** path, which is the collision case.
+`LifecycleMini` intentionally abstracts away `check_for_stage_collisions()`. In the
+current serial executor, that check runs before every `STAGE` action and rejects distinct
+content at the same path before migration. The shared-path case is therefore not a
+reachable successful current-lifecycle trace; it demonstrates why a concurrent merge
+cannot rely on a pre-flight collision check as its synchronization mechanism. A faithful
+parallel model must represent the collision-check failure path separately and only admit
+concurrent migrations that can pass its precondition.
 
-## Running it
+### Running it
 
 Requires `tla2tools.jar` and a JDK.
 
@@ -38,7 +48,7 @@ Requires `tla2tools.jar` and a JDK.
 java -cp /path/to/tla2tools.jar tlc2.TLC -config LifecycleMini.cfg LifecycleMini.tla
 ```
 
-### Case 1 — disjoint paths (`LifecycleMini.cfg`)
+**Case 1 — disjoint paths (`LifecycleMini.cfg`):**
 
 ```
 Model checking completed. No error has been found.
@@ -47,7 +57,7 @@ Model checking completed. No error has been found.
 
 Every interleaving of the parallel execution converges to the canonical tree.
 
-### Case 2 — shared path (`LifecycleMiniShared.cfg`)
+**Case 2 — shared path (`LifecycleMiniShared.cfg`):**
 
 ```
 Error: Invariant Converges is violated.
@@ -60,35 +70,202 @@ State 5: <Stage ...>
 /\ staged = {P1, P2}
 ```
 
-TLC produces the race as a concrete trace: `P2` staged first, then `P1` staged over it,
-and the final tree is `{<<"shared", P1>>}` — the *other* order would have produced
+TLC produces the race as a concrete trace: `P2` staged first, then `P1` staged over
+it, and the final tree is `{<<"shared", P1>>}` — the *other* order would have produced
 `{<<"shared", P2>>}`. The result depends on the interleaving.
 
-This is exactly the failure mode of the craft-parts shared stage tree, reproduced in
-nine states.
+This is the destructive failure mode of a shared stage tree when collision checking is
+absent or bypassed, reproduced in ten distinct states. It is not a successful trace of the
+current serial executor.
 
-## What this validated
+### What this validated
 
 1. **The observation model works.** The stage tree as a set of `<<path, content>>`
    pairs is enough to express the interference.
-2. **The canonical-result fold works.** `ApplyPlan` computes the serial result purely,
-   so the property "every parallel execution ends in the serial result" is a single
-   TLC-checkable invariant.
+2. **The canonical-result fold works.** `ApplyPlan` computes the serial result
+   purely, so the property "every parallel execution ends in the serial result" is a
+   single TLC-checkable invariant.
 3. **The counterexample is the artefact we want.** A failing invariant yields a
    concrete, readable race trace.
 
-## What this also showed — a caveat about TLC refinement checking
+### What this also showed — a caveat about TLC refinement checking
 
 TLC's *refinement checking* mode (`SPECIFICATION` + `PROPERTY`, optionally with a
 `VIEW`) was tried first and does **not** express "same final result" cleanly here:
 
-- **Without a `VIEW`**, the naive `Spec_Parallel => Spec_Serial` fails immediately:
-  the parallel execution genuinely visits intermediate states the serial one never
-  visits (`built = {P2}` after `Build(P2)` when the plan says `Build(P1)` first). That
-  is not a defect in the model — it is the truth about the two behaviours.
+- **Without a `VIEW`**, the naive `Spec_Parallel => Spec_Serial` fails
+  immediately: the parallel execution genuinely visits intermediate states the serial
+  one never visits (`built = {P2}` after `Build(P2)` when the plan says `Build(P1)`
+  first). That is not a defect in the model — it is the truth about the two
+  behaviours.
 - **With a `VIEW`**, the projection collapses TLC's state exploration: the same
   configuration reported a spurious `Deadlock reached`, and a deliberately wrong
   `Canonical` still produced `No error has been found` — a *vacuous* pass.
 
 The terminal-state invariant above avoids both problems and is what
-[../formalization.md §3](../formalization.md#34-the-tla-encoding) now specifies.
+[`../formalization.md` §3](../formalization.md#34-the-tla-encoding) now specifies.
+
+---
+
+## 2. `CurrentLifecycle` — a model of the implementation as it stands
+
+A model of the craft-parts **planner** (`craft_parts/sequencer.py`) and the serial
+**executor** (`craft_parts/executor/`), written to mirror the structure of the Python so
+that the rules can be read off it and expressed in the lifecycle DSL. External work is
+modelled as declared filesystem transformations: TLA+ does not execute arbitrary plugins,
+shell scriptlets, package managers, chroots, or callbacks.
+
+### What it models
+
+- The five-outcome decision cascade of `_add_step_actions`, **in order** — the order
+  is the rule.
+- The recursive dependency expansion of `_process_dependencies`, and the
+  `dependency_prerequisite_step()` lifting.
+- The **logical clock**: per-step serials, assigned in planning order, and the
+  "newer than" comparisons that make "a dependency was re-staged" detectable.
+- The step-major iteration order.
+- Serial dispatch of `PULL`, `OVERLAY`, `BUILD`, `STAGE`, and `PRIME`, including `SKIP`
+  being a no-op on materialized trees and `RUN`/`RERUN` recording a step-state write.
+- Per-part source and install trees, a visible overlay tree, and the shared stage and
+  prime trees. Declared `SourceOutput`, `OverlayOutput`, and `BuildOutput` values stand
+  in for external step implementations; `StageSelection` and `PrimeSelection` represent
+  each part's filesets.
+
+### Scope and deviations
+
+Read the header of `CurrentLifecycle.tla` — it is explicit about all of these.
+
+- **The planner excludes overlay.** `StepSeq` omits `OVERLAY` because its dependency
+  rules are not yet conformance-tested. The executor accepts an `OVERLAY` action and
+  applies its declared output, but does not model overlayfs mounts, whiteouts, layer
+  hashes, or overlay-to-stage/prime migration.
+- **The dirty-report cache is not modelled.** `check_if_dirty` is treated as pure.
+  The cache memoises a function whose inputs can change between calls (a
+  dependency's state may be replaced after the report was cached), and the cache is
+  invalidated only for the *same* `(part, step)`. In the reachable cases the cached
+  value is the same as a fresh computation, because the dirty check itself makes a
+  live call to `should_step_run` on the dependency. Modelling the cache faithfully
+  is a possible refinement, and is left as an option.
+- **The decision *inputs* are abstracted to booleans** (`PropsChanged`,
+  `SourceModified`). The *decision structure* — which test runs first, and which
+  outcome wins — is exact.
+- **Dependency expansion order is fixed** to `PartOrder`, because the Python's is not
+  deterministic (see below). Conformance therefore compares action *sets*.
+- **External effects are contracts, not implementations.** Source handlers, plugins,
+  scriptlets, package/snap operations, callbacks, and chroots are represented by the
+  declared output constants. The model establishes lifecycle dispatch and tree movement
+  conditional on those outputs; it does not establish that arbitrary external code
+  produces them.
+- **Failure and incremental cleanup are not yet modelled.** Collision failures, callback
+  failures, `UPDATE`, `REAPPLY`, project variables restored by `SKIP`, partitions,
+  metadata-sensitive migration, and cleaning prior shared-tree content on `RERUN` need
+  separate state and error observations.
+
+### The nondeterminism finding
+
+`part_dependencies()` returns a `set[Part]`, and `Part` defines neither `__eq__` nor
+`__hash__` — so it hashes by identity, and the iteration order of the set depends on
+memory addresses, which vary between processes.
+
+The consequence is that **the plan's order is not deterministic**. Running the same
+project twice gives the same set of actions in a different order:
+
+```
+["c","PULL","RUN"], ["d","PULL","RUN"], ... ["d","PULL","SKIP"], ["d","BUILD","SKIP"], ["d","STAGE","RUN"], ...
+["c","PULL","RUN"], ["d","PULL","RUN"], ... ["c","PULL","SKIP"], ["c","BUILD","SKIP"], ["c","STAGE","RUN"], ...
+```
+
+This is worth keeping for two reasons:
+
+1. It means the current serial implementation **already relies** on the actions it
+   performs being order-insensitive — evidence for the confluence property the model
+   has to prove.
+2. It means any comparison of plans must be on the action *set*, not the sequence.
+
+### The conformance harness
+
+[`conformance.py`](conformance.py) runs the **real** `craft_parts` sequencer and the
+TLA+ planner over the same scenarios and compares the plans. For deterministic fixture
+cases it also materializes declared ordinary files in each part's install tree, executes
+the real built-in `STAGE` and `PRIME` actions, and compares their stage and prime trees
+with the model. TLC separately checks that the operational executor transitions equal its
+pure lifecycle fold.
+
+```bash
+CRAFT_PARTS=/path/to/craft-parts \
+TLA_TOOLS=/path/to/tla2tools.jar \
+python3 conformance.py -v
+```
+
+It works by:
+
+1. Building the project with the real `LifecycleManager`.
+2. Writing state files for the steps that have "already run", with controlled
+   modification times — which is how the real sequencer orders the states it loads,
+   and hence the serials it assigns.
+3. Planning with the real sequencer, and capturing the action set.
+4. Introspecting a **separate** `StateManager` for the model's inputs — a separate
+   instance, so that priming its dirty-report cache cannot influence the sequencer's
+   own planning.
+5. Rewriting the scenario block of `CurrentLifecycle.tla` with those inputs, running
+   TLC, and parsing the printed plan and executor trees.
+6. Comparing the two action sets. For `clean-two-parts` and `clean-three-parts`, also
+   comparing the real and modelled stage/prime trees for the declared fixture outputs.
+
+Current result:
+
+```
+ok   clean-two-parts  (8 actions)
+ok   clean-three-parts  (12 actions)
+ok   dependency-chain  (18 actions)
+ok   dependency-fanout  (22 actions)
+ok   dependency-fanin  (18 actions)
+ok   pull-and-build-ran  (9 actions)
+ok   everything-ran  (8 actions)
+ok   properties-changed  (8 actions)
+ok   dependency-rerun  (8 actions)
+ok   target-stage  (9 actions)
+ok   target-build  (4 actions)
+ok   rerun-target  (8 actions)
+
+all 12 scenarios agree
+```
+
+### Adding a scenario
+
+Add an entry to `SCENARIOS` in `conformance.py`:
+
+```python
+Scenario(
+    "my-case",
+    ["a", "b", "c"],
+    after={"c": ["a", "b"]},
+    ran={"a": ["PULL", "BUILD"]},
+    perturbed={"a": ["BUILD"]},
+    target="PRIME",
+)
+```
+
+`ran` lists the steps that have already run; `perturbed` lists the steps whose
+recorded properties differ from the current ones (the harness rewrites the relevant
+key — `stage-packages`, `build-packages`, `stage` or `prime` — to force the
+difference). The harness derives the model's inputs from the real code, so a new
+scenario needs no hand-written model input.
+
+### What this establishes, and what it does not
+
+**Establishes:** for the scenarios above, the model's decisions agree with the real
+planner's — the same set of actions, for the same inputs. For the two deterministic
+executor fixtures, the model and real executor agree on the materialized shared stage and
+prime trees. TLC additionally checks that the operational executor transitions reach the
+same source, overlay, install, stage, and prime trees as the model's pure fold.
+
+**Does not establish:** that the model is correct for *all* inputs, nor that its declared
+external effects match arbitrary plugins or scripts. It is a set of cases, not a proof.
+The gap between "the model" and "the code" is what the specification gap is about
+([`../../validation/dsl/validation.md` §1](../../validation/dsl/validation.md#1-the-problem-the-specification-gap)).
+
+This model is the **discovery artefact**. It is what the DSL's vocabulary is derived
+from, and it is the thing that the generated model is checked against — in
+particular, the generated model must still find the stage-tree collision, or the
+generator is broken.

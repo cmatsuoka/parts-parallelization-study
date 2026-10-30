@@ -1,0 +1,4 @@
+# TLC scratch directories
+states/
+# Python bytecode
+__pycache__/

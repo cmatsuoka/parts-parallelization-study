@@ -41,8 +41,9 @@ theorems:
 T1 ∧ T2 gives the goal. **T2 is where the current implementation fails**, and it fails
 instructively: `STAGE` and `PRIME` are not order-insensitive today, because
 `migrate_files()` does `dst.unlink()` then `link_or_copy()` into a shared tree
-(`craft_parts/executor/migration.py:110-128`). Parallelizing those steps requires
-restructuring them into *per-part staging trees plus a pure-union merge*. The formal
+(`craft_parts/executor/migration.py:110-128`). Parallelizing STAGE requires
+*per-part staging trees plus a pure-union merge*. PRIME must select from a stable
+shared-stage snapshot, rather than simply merging per-part staged outputs. The formal
 model therefore *drives* the redesign rather than merely describing it.
 
 **The right tool is TLA+** (with PlusCal for the algorithm-level description), because
@@ -99,6 +100,7 @@ Consequences for the proof obligations:
 | [tla-plus.md](tla-plus.md) | A brief introduction to TLA+: what it is, how a specification is structured, what TLC does, and how the constructs map onto the craft-parts lifecycle. |
 | [model/](model/README.md) | A checked minimal TLA+ model of the lifecycle's essential shape, with instructions for running it and what it validates. |
 | [parallelization.md](parallelization.md) | What can be parallelised and what cannot, the execution roadmap, the redesign the proof forces, and the open questions. |
+| [../validation/dsl/](../validation/dsl/README.md) | The declarative lifecycle DSL: design, validation strategy, and implementation plan. |
 
 Read in order: `lifecycle.md` (the subject) → `tla-plus.md` (the tool) →
 `formalization.md` (the model) → `parallelization.md` (the plan).
@@ -129,6 +131,7 @@ tooling can be fetched and pinned.
 | Representation strategy and formalism selection | Done — [formalization.md](formalization.md) |
 | TLA+ primer | Done — [tla-plus.md](tla-plus.md) |
 | Validated minimal model of the interference | **Done** — [model/](model/README.md) |
+| TLA+ model of the **current** implementation, conformance-tested against the real sequencer | **Done** — [model/](model/README.md) |
 | Layer-0 vocabulary, transcribed from the source | Not started |
 | Layer-1 precedence/conflict graph, computed statically | Not started |
 | Layer-2/3 serial and parallel TLA+ specifications | Not started |

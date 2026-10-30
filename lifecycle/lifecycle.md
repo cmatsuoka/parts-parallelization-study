@@ -310,11 +310,11 @@ Two consequences:
    must derive the `after` edges from the observed data dependencies, or it will change
    results.**
 2. **The write is destructive.** `migrate_files()` does `if dst.exists(): dst.unlink()`
-   followed by `link_or_copy()` (`craft_parts/executor/migration.py:110-128`). It is
-   *not* a pure insertion, so two parts staging overlapping paths do not commute — and
-   neither do two parts staging disjoint paths if the merge is later read as a whole,
-   because the `unlink` of a path another part already wrote is precisely the collision
-   case.
+   followed by `link_or_copy()` (`craft_parts/executor/migration.py:110-128`). Two parts
+   staging an overlapping path do not commute. The built-in migration of path-disjoint
+   file sets does commute, but that is not enough to parallelise whole `STAGE` actions:
+   `override-stage` runs in the shared stage directory, and directory, overlay, backstage
+   and process-global operations still require separate conflict analysis.
 
 Additionally, the staged file is a **hard link** to the part's install-dir file
 (`craft_parts/utils/file_utils.py:149`, `os.link`), and the post-migration fixup
