@@ -1,0 +1,141 @@
+# craft-parts lifecycle: formalization and parallelizability
+
+Investigation notes for expressing the `canonical/craft-parts` parts lifecycle in a
+formal definition language, and for using that definition to justify a parallel
+implementation of the lifecycle.
+
+| | |
+|---|---|
+| Status | Initial investigation. No implementation yet. |
+| Date | 2026-10-30 |
+| Subject | `canonical/craft-parts` @ `9eab0954` (branch `work/CRAFT-5309-fail-to-organize-directory`) |
+| Goal | Prove that a parallel execution of the lifecycle yields the same result as the serial one. |
+
+---
+
+## Headline conclusions
+
+**The lifecycle.** `craft-parts` is a two-phase system. A *planner*
+(`craft_parts/sequencer.py`) turns the parts specification plus on-disk state into a
+**total order** of `Action` objects; an *executor* (`craft_parts/executor/executor.py`)
+runs that list one action at a time.
+
+**The obstacle is shared state, not the step structure.** Parts interact through a small
+number of *project-wide* resources: the shared stage tree, the shared prime tree, the
+shared backstage tree, the overlay layer stack, project variables, the host package
+manager, and shared caches. Most of the part-to-part interference flows through exactly
+one of them: the **shared stage tree**, which every part's `BUILD` step *reads* (it is
+on the compiler/linker/`pkg-config` search path,
+`craft_parts/executor/environment.py:101`) and every part's `STAGE` step *writes*.
+
+**The right theory is linearizability + confluence**, and the goal decomposes into two
+theorems:
+
+- **T1 (Serializability).** Every parallel schedule is *conflict-serializable*: the
+  precedence graph over the executed actions is acyclic, so the schedule can be
+  linearized into a legal serial lifecycle run. A graph property — cheap and static.
+- **T2 (Order-insensitivity).** The lifecycle's result is invariant under reordering
+  actions that are pairwise independent. Equivalently: the lifecycle is *confluent* on
+  independent actions.
+
+T1 ∧ T2 gives the goal. **T2 is where the current implementation fails**, and it fails
+instructively: `STAGE` and `PRIME` are not order-insensitive today, because
+`migrate_files()` does `dst.unlink()` then `link_or_copy()` into a shared tree
+(`craft_parts/executor/migration.py:110-128`). Parallelizing those steps requires
+restructuring them into *per-part staging trees plus a pure-union merge*. The formal
+model therefore *drives* the redesign rather than merely describing it.
+
+**The right tool is TLA+** (with PlusCal for the algorithm-level description), because
+the question is a *refinement* question and TLA+ makes such properties mechanizable.
+The mechanism is not the obvious one — TLC's refinement-checking mode compares whole
+behaviours, and the parallel execution genuinely visits states the serial one never
+does — so the property is expressed as a **convergence invariant**: compute the serial
+result as a *pure fold over the plan*, and check that every parallel execution ends
+there. This is validated end to end on a worked example in [model/](model/README.md).
+See [tla-plus.md](tla-plus.md) for an introduction and
+[formalization.md](formalization.md) for the evaluation of the alternatives.
+
+**The overlay is a negative result.** The overlay layer stack is an *ordered stack* with
+an *exclusive* mount point. It cannot be parallelised across parts without changing
+what an overlay is.
+
+---
+
+## Scope decision
+
+**Planning stays fully serial. Execution is what gets parallelised.**
+
+Planning is cheap — it is decision-making over in-memory state, not I/O — so there is no
+benefit to parallelising it, and parallelising it would add a proof obligation (the
+planner is order-sensitive, see [lifecycle.md §5](lifecycle.md#5-the-planner)) for no
+gain.
+
+The scope therefore is:
+
+| Phase | Treatment |
+|---|---|
+| **Planning** | Remains a serial, single-threaded algorithm. It *may* change its **output** — from a total order of actions to a partial order (a DAG) plus a per-action readiness predicate — but its *computation* stays serial. |
+| **Execution** | Parallelised. This is where the time goes, and this is where the proof obligations live. |
+
+Consequences for the proof obligations:
+
+- The obligation "the parallel version produces the same *plan*" (formerly O9) largely
+  evaporates: the planner is unchanged and single-threaded, so it trivially produces the
+  same plan.
+- What remains is the obligation that the planner emits an **acyclic** precedence graph
+  (T1), and that the executor's concurrent realization of it is confluent (T2).
+- The *plan* becomes an **input** to the parallel model rather than something the model
+  produces. The model must therefore take the plan — or the dependency relation it
+  encodes — as a parameter.
+
+---
+
+## Documents
+
+| Document | Contents |
+|---|---|
+| [lifecycle.md](lifecycle.md) | The lifecycle as implemented: the two phases, the step lattice, the part order, the dependency relation, why it is serial, and the shared-resource inventory. Ends with an index of code references. |
+| [formalization.md](formalization.md) | Defining "the same result", the T1/T2 theory, the evaluation of candidate formalisms, the layered model, and the concrete proof obligations. |
+| [tla-plus.md](tla-plus.md) | A brief introduction to TLA+: what it is, how a specification is structured, what TLC does, and how the constructs map onto the craft-parts lifecycle. |
+| [model/](model/README.md) | A checked minimal TLA+ model of the lifecycle's essential shape, with instructions for running it and what it validates. |
+| [parallelization.md](parallelization.md) | What can be parallelised and what cannot, the execution roadmap, the redesign the proof forces, and the open questions. |
+
+Read in order: `lifecycle.md` (the subject) → `tla-plus.md` (the tool) →
+`formalization.md` (the model) → `parallelization.md` (the plan).
+
+---
+
+## Tooling
+
+| Tool | Purpose | Notes |
+|---|---|---|
+| **TLA+** (`tla2tools.jar`) | Specification language | Needs a JDK — Java 25 is present in this environment |
+| **TLC** | Model checker: interleaving exploration, invariant and liveness checking, refinement checking | Ships inside `tla2tools.jar`; verified working here against the minimal model |
+| **Apalache** | SMT-based model checker; symbolic execution, inductive invariants | Needs Z3; covers cases TLC cannot reach |
+| **TLAPS** | Deductive proof assistant for TLA+ | Needs eprover/veriT/Z3; heavy setup |
+| **Alloy Analyzer** | Static precedence/conflict relation, exhaustive over the parts schema | Standalone JAR |
+| **Hypothesis** | Differential testing of serial vs parallel execution | Already a craft-parts test dependency (`pyproject.toml:42`) |
+
+Network access to the TLA+ and Alloy release pages works from this environment, so the
+tooling can be fetched and pinned.
+
+---
+
+## Status and next steps
+
+| Step | Status |
+|---|---|
+| Investigation of the implemented lifecycle | Done — [lifecycle.md](lifecycle.md) |
+| Representation strategy and formalism selection | Done — [formalization.md](formalization.md) |
+| TLA+ primer | Done — [tla-plus.md](tla-plus.md) |
+| Validated minimal model of the interference | **Done** — [model/](model/README.md) |
+| Layer-0 vocabulary, transcribed from the source | Not started |
+| Layer-1 precedence/conflict graph, computed statically | Not started |
+| Layer-2/3 serial and parallel TLA+ specifications | Not started |
+| Layer-4 canonical-result fold and convergence invariant | Not started |
+| Layer-5 conformance against the Python implementation | Not started |
+
+Before any of the modelling work starts, the open questions in
+[parallelization.md §7](parallelization.md#7-open-questions) should be settled — in
+particular what "the same result" is measured against, because the answer changes the
+observation model and therefore the whole proof.
