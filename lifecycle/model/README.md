@@ -1,10 +1,13 @@
-# Model: a checked minimal example, and a model of the current implementation
+# Model: a checked minimal example, a model of the current implementation, and a slot executor
 
-Two TLA+ models, both checkable with TLC.
+Three TLA+ models, all checkable with TLC.
 
 | Model | Purpose |
 |---|---|
 | [`LifecycleMini.tla`](LifecycleMini.tla) | A *minimal* model of the lifecycle's essential shape — two parts, a shared stage tree — used to validate the modelling approach before the real work started. |
+| [`SlotCore.tla`](SlotCore.tla) | The proposed slot executor, for any plan, footprint table and prerequisite relation. Checks that any number of slots gives the serial result. |
+| [`SlotExecutor.tla`](SlotExecutor.tla) | Two real plans and the footprint table, hand-transcribed, instantiating `SlotCore`, with and without overlay. |
+| [`slot_conformance.py`](slot_conformance.py) | Generates `SlotCore` instances from the real sequencer's plans and the prototype prerequisite algorithm, and runs TLC over them. |
 | [`CurrentLifecycle.tla`](CurrentLifecycle.tla) | A *faithful* model of the craft-parts **planner as implemented today**, conformance-tested against the real `craft_parts` sequencer. This is the discovery artefact the lifecycle DSL's vocabulary is derived from. |
 
 ---
@@ -269,3 +272,73 @@ This model is the **discovery artefact**. It is what the DSL's vocabulary is der
 from, and it is the thing that the generated model is checked against — in
 particular, the generated model must still find the stage-tree collision, or the
 generator is broken.
+
+---
+
+## 3. `SlotCore` and `SlotExecutor` — prerequisites and execution slots
+
+The model behind
+[`../parallelization.md` §8](../parallelization.md#8-evaluation-planner-recorded-prerequisites-and-execution-slots).
+The design rationale, the footprint table, the assumptions and the results are
+recorded there. This section covers only how to run the model.
+
+`SlotCore.tla` has these constants:
+
+- `N`, `Res`, `Reads(_)`, `Writes(_)` and `Prereq(_)`, which describe the plan;
+- `Slots`;
+- `Policy`, either `"lowest"` or `"any"`;
+- `Fails`, the set of plan indices whose actions fail.
+
+Each instance binds the plan constants with `<-` in its `.cfg`.
+
+### Hand-written instances
+
+`SlotExecutor.tla` adds `Overlay`, which selects between the two plans, and `Mode`,
+either `"footprint"` (conflict edges) or `"planner"` (only the edges the sequencer knows
+today).
+
+```bash
+for c in SlotExecutorSerial SlotExecutor SlotExecutorOverlay SlotExecutorFail \
+         SlotExecutorPlanner SlotExecutorPlannerOverlay; do
+  java -cp /path/to/tla2tools.jar tlc2.TLC -workers auto -config $c.cfg SlotExecutor.tla
+done
+```
+
+The four `footprint` configurations must pass. The two `Planner` configurations must
+**fail** `QuiescentConverges`.
+
+### Generated instances from the real sequencer
+
+```bash
+CRAFT_PARTS=/path/to/craft-parts TLA_TOOLS=/path/to/tla2tools.jar \
+  /path/to/craft-parts/.venv/bin/python slot_conformance.py [--tier coarse] [-v]
+```
+
+The harness imports the prototype from `../../../prerequisites/`
+(`craft_parts_prereqs`). It plans every scenario with the real sequencer wrapped by
+`PrerequisiteSequencer`, so the prerequisites are computed during planning, as an
+upstream implementation would compute them.
+
+`--tier` is one of `coarse`, `strict-deps`, `per-part-prime`, or `all` (the default).
+
+Expected result: one `ok` line per scenario and tier (22 per tier), a per-tier summary
+of work, critical path and cross-step overlap, and `all scenarios agree`. `--tier
+coarse` takes about 1.5 minutes; `all` takes about 5. Each line reports:
+
+- the distinct states for 1 slot, 3 slots, and 3 slots with failures;
+- whether the sequencer-only edges race (coarse only);
+- the parallelism figures;
+- for the two hand plans, whether `SlotExecutor.tla` still matches.
+
+Planning runs in a subprocess per feature group and tier, because `Features` is a
+process-wide singleton. Apt configuration and the overlay root check are patched out,
+which is safe because the harness only plans and never executes.
+
+To check that the harness can fail, run with `--mutate no-raw` or `--mutate no-waw`.
+Each drops one kind of edge and disables the static `Sufficient` check, so TLC has to
+find the race by exploration. In the coarse tier, they fail 17 and 15 of 22 scenarios.
+`--mutate no-war` drops write-after-read edges and fails 8 coarse scenarios.
+
+To add a scenario, add an entry to `EXTRA_SCENARIOS` (overlay disabled) or
+`OVERLAY_SCENARIOS`. The scenarios of `conformance.SCENARIOS` are included
+automatically.

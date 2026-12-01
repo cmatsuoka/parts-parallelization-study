@@ -41,10 +41,11 @@ theorems:
 T1 ∧ T2 gives the goal. **T2 is where the current implementation fails**, and it fails
 instructively: `STAGE` and `PRIME` are not order-insensitive today, because
 `migrate_files()` does `dst.unlink()` then `link_or_copy()` into a shared tree
-(`craft_parts/executor/migration.py:110-128`). Parallelizing STAGE requires
+(`craft_parts/executor/migration.py:110-128`). Running STAGE *concurrently* requires
 *per-part staging trees plus a pure-union merge*. PRIME must select from a stable
-shared-stage snapshot, rather than simply merging per-part staged outputs. The formal
-model therefore *drives* the redesign rather than merely describing it.
+shared-stage snapshot, rather than simply merging per-part staged outputs. A parallel
+executor that keeps conflicting actions in plan order doesn't need T2 for them, and
+so doesn't need this redesign (see below). The redesign only buys extra parallelism.
 
 **The right tool is TLA+** (with PlusCal for the algorithm-level description), because
 the question is a *refinement* question and TLA+ makes such properties mechanizable.
@@ -59,6 +60,38 @@ See [tla-plus.md](tla-plus.md) for an introduction and
 **The overlay is a negative result.** The overlay layer stack is an *ordered stack* with
 an *exclusive* mount point. It cannot be parallelised across parts without changing
 what an overlay is.
+
+**Planner-recorded prerequisites with execution slots work, if the prerequisites
+include conflict edges.** In this design, the planner stays unchanged, annotates each
+action with its prerequisites, and an executor with `N` slots dispatches against them.
+`N = 1` reproduces today's run exactly, and `N > 1` reaches the same result, with or
+without overlay. This holds only if the prerequisites include every earlier action the
+action *conflicts* with through a shared resource. The `after` and step-lattice edges
+that the sequencer knows today aren't enough: TLC finds a race in each of the overlay
+and no-overlay cases. With conflict edges, no stage/prime redesign is needed for
+correctness. `STAGE`, `PRIME` and `OVERLAY` simply stay in plan order. Without
+the conflict edges, three of the five races found would produce a *successful* run with
+a different result: an incomplete prime tree, binaries built against a different stage
+tree, or a wrong overlay stack. Two of those would be persisted in step state
+([§8.7.3](parallelization.md#873-what-the-races-would-do)).
+
+**The model is only as good as its footprint table, and the first table was wrong.** A
+system-call audit of real runs found two kinds of access the table missed. Every step's
+environment reads the stage dir, and a `RERUN` cleans the shared stage and prime trees.
+TLC had passed every scenario with the wrong table. Both are fixed and the checks re-run.
+A second check confirmed that a parallel run's state-file order doesn't change the next
+plan. The remaining unverified assumptions are listed in
+[assumptions.md](assumptions.md).
+
+**More overlap between steps needs an opt-in mode.** The fence that matters is that
+every build reads the whole shared stage tree. Under today's semantics that's a real
+data dependency. An opt-in `strict-deps` mode removes it: each build sees only its
+dependencies' stage trees, enforced through a private view. That lets `STAGE` overlap
+unrelated `BUILD`s, and it's model-checked on the same real plans. In the `waves`
+scenario, the critical path drops from 54 to 32, or to 28 with per-part prime trees
+([parallelization.md §8.9](parallelization.md#89-tightening-the-footprints-so-that-different-steps-overlap)). See
+[parallelization.md §8](parallelization.md#8-evaluation-planner-recorded-prerequisites-and-execution-slots)
+and [model/SlotExecutor.tla](model/SlotExecutor.tla).
 
 ---
 
@@ -99,11 +132,12 @@ Consequences for the proof obligations:
 | [formalization.md](formalization.md) | Defining "the same result", the T1/T2 theory, the evaluation of candidate formalisms, the layered model, and the concrete proof obligations. |
 | [tla-plus.md](tla-plus.md) | A brief introduction to TLA+: what it is, how a specification is structured, what TLC does, and how the constructs map onto the craft-parts lifecycle. |
 | [model/](model/README.md) | A checked minimal TLA+ model of the lifecycle's essential shape, with instructions for running it and what it validates. |
+| [assumptions.md](assumptions.md) | Known problems and the assumptions the parallel-execution result relies on, with the verification status of each: the footprint audit by system-call tracing, and the state-ordering check. |
 | [parallelization.md](parallelization.md) | What can be parallelised and what cannot, the execution roadmap, the redesign the proof forces, and the open questions. |
 | [../validation/dsl/](../validation/dsl/README.md) | The declarative lifecycle DSL: design, validation strategy, and implementation plan. |
 
 Read in order: `lifecycle.md` (the subject) → `tla-plus.md` (the tool) →
-`formalization.md` (the model) → `parallelization.md` (the plan).
+`formalization.md` (the model) → `parallelization.md` (the plan) → `assumptions.md` (what it rests on).
 
 ---
 
@@ -132,13 +166,20 @@ tooling can be fetched and pinned.
 | TLA+ primer | Done — [tla-plus.md](tla-plus.md) |
 | Validated minimal model of the interference | **Done** — [model/](model/README.md) |
 | TLA+ model of the **current** implementation, conformance-tested against the real sequencer | **Done** — [model/](model/README.md) |
+| Evaluation of planner-recorded prerequisites with execution slots, with a TLA+ model over real plans | **Done** — [parallelization.md §8](parallelization.md#8-evaluation-planner-recorded-prerequisites-and-execution-slots), [model/SlotExecutor.tla](model/SlotExecutor.tla) |
+| Prototype prerequisite algorithm over real sequencer plans, model-checked per plan (22 scenarios, overlay on and off) | **Done** — [model/slot_conformance.py](model/slot_conformance.py), [parallelization.md §8.7.1](parallelization.md#871-conformance-against-the-real-sequencer) |
+| Prerequisites computed inside the real sequencer (`PrerequisiteSequencer` prototype in `../../prerequisites/`, 44 tests), checked by the harness on 22 scenarios × 3 tiers | **Done** — [parallelization.md §8.4](parallelization.md#84-how-the-planner-computes-the-prerequisites), [§8.7.1](parallelization.md#871-conformance-against-the-real-sequencer) |
+| Opt-in footprint tiers for cross-step overlap (`strict-deps`, `per-part-prime`) | **Modelled and checked** — [parallelization.md §8.9](parallelization.md#89-tightening-the-footprints-so-that-different-steps-overlap); not implemented in an executor |
+| Footprint audit by system-call tracing (A1), state-file ordering check (S1) | **Partly done** — [assumptions.md](assumptions.md); two footprint errors found and fixed |
+| Upstreaming into `craft_parts.Sequencer`; a slot executor prototype | Not started |
 | Layer-0 vocabulary, transcribed from the source | Not started |
-| Layer-1 precedence/conflict graph, computed statically | Not started |
-| Layer-2/3 serial and parallel TLA+ specifications | Not started |
-| Layer-4 canonical-result fold and convergence invariant | Not started |
+| Layer-1 precedence/conflict graph, computed statically | Partly done — from the §8.4 footprint table, for real plans (`slot_conformance.py`); footprints not yet extracted from the source |
+| Layer-2/3 serial and parallel TLA+ specifications | Partly done — `SlotCore.tla` at the abstraction of resources and reads-from; the tree-level semantics of `CurrentLifecycle.tla` are not yet joined to it |
+| Layer-4 canonical-result fold and convergence invariant | Done at the reads-from abstraction — `Fold`, `QuiescentConverges`, `Converges` in `SlotCore.tla` |
 | Layer-5 conformance against the Python implementation | Not started |
 
 Before any of the modelling work starts, the open questions in
 [parallelization.md §7](parallelization.md#7-open-questions) should be settled — in
 particular what "the same result" is measured against, because the answer changes the
-observation model and therefore the whole proof.
+observation model and therefore the whole proof. §8 proposes answers to questions 1–3:
+R1 against the same plan object, the drain failure policy, and serial `STAGE`/`PRIME`.

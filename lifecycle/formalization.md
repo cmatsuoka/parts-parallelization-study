@@ -105,6 +105,12 @@ behaviour changes (for example, making the stage merge order-independent). This 
 decided before the observation model is fixed, because it changes what the proof is
 about.
 
+The slot analysis of
+[parallelization.md §8](parallelization.md#8-evaluation-planner-recorded-prerequisites-and-execution-slots)
+adopts **R1 against the same plan object** (assumption A6). Conflict edges keep every
+conflicting pair in plan order, so a parallel schedule is a linear extension of the
+same trace. R2 is not proven; it would need the redesign of §6.
+
 ---
 
 ## 3. The theory
@@ -167,6 +173,15 @@ advisory. T2 therefore drives *redesign requirements* on the parallel version:
   that as a hard constraint rather than pretend otherwise.
 - **Project variables**: T2 cannot hold for concurrent writes. Either namespace them per
   part, or route all writes through a single serialised commit point.
+
+> **Scope of T2 under conflict-ordered execution.** T2 is needed only for pairs that
+> the executor may reorder. Suppose the precedence relation contains every conflicting
+> pair, oriented as in the plan (edge kind 3 of §3.1, with no "proof that they commute"
+> exceptions). Then every reorderable pair is non-conflicting by construction, and T2
+> for those pairs follows from footprint soundness alone. This is Mazurkiewicz trace
+> equivalence. The redesign bullets above are then needed only to make `STAGE` and
+> `PRIME` *concurrent*, not to make the executor correct. See
+> [parallelization.md §8](parallelization.md#8-evaluation-planner-recorded-prerequisites-and-execution-slots).
 
 ### 3.3 The corollary
 
@@ -449,6 +464,16 @@ See [§7](#7-keeping-the-model-tied-to-the-code).
 | O8 | The lifecycle terminates (no deadlock, no infinite plan) | TLC liveness check | 2/3 |
 | O9 | The parallel executor realises exactly the planned schedule — no action runs before its prerequisites, and no action is skipped | Trace conformance between the executor and the model | 5 |
 | O10 | No regression for existing projects | The existing craft-parts test suite must pass unchanged (backwards compatibility is a hard requirement) | — |
+| O11 | Footprint soundness: every action's declared read and write sets over-approximate what it touches | Extraction from `part_handler.py`; filesystem-access audit of the integration suite; differential `N = 1` versus `N > 1` tests | 0/5 |
+| O12 | One slot reproduces the plan order exactly; the drain policy stops at the serial run's first failure (that action has failed; all earlier actions completed) | TLC (`SerialTrace`, `SameFailure` in `SlotExecutor.tla`) | 3 |
+
+Under the slot executor of
+[parallelization.md §8](parallelization.md#8-evaluation-planner-recorded-prerequisites-and-execution-slots),
+O2 holds by construction, because every prerequisite points backwards in the plan. O3
+reduces to O11, and O4 is needed only for non-conflicting pairs, where it also follows
+from O11. `SlotExecutor.tla` checks O6 per quiescent state, not only at termination.
+It does this over the reads-from relation, so the check is independent of what the
+actions compute.
 
 **O5 is new and it is load-bearing.** The convergence invariant O6 is only meaningful
 if `Canonical` really is *the serial result*. That is a separate claim, and it is

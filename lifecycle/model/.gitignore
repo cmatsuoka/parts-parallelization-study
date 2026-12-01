@@ -1,4 +1,6 @@
 # TLC scratch directories
 states/
+# TLC counterexample traces (.tla and .bin)
+*_TTrace_*
 # Python bytecode
 __pycache__/
