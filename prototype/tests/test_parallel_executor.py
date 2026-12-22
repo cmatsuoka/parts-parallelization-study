@@ -1,0 +1,31 @@
+"""Integration tests for the slot executor against real craft-parts runs.
+
+These are slow: each case plans a real project and executes the plan both
+serially and through the process pool.  Set ``SKIP_SLOW=1`` to skip them.
+"""
+
+from __future__ import annotations
+
+import os
+import sys
+from pathlib import Path
+
+import pytest
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent / "verify"))
+
+import parallel  # noqa: E402
+
+pytestmark = pytest.mark.skipif(
+    os.environ.get("SKIP_SLOW") == "1", reason="slow integration test"
+)
+
+
+@pytest.mark.parametrize("name", ["two-parts", "chain", "organized", "fail-build"])
+def test_pool_one_matches_serial(name: str, tmp_path: Path) -> None:
+    """One pool slot is exactly the serial loop."""
+    problems = parallel.check_scenario(
+        name, tmp_path, modes=("serial", "pool-1"), slots=1
+    )
+    assert problems == []

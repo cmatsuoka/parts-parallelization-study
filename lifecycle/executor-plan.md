@@ -12,6 +12,17 @@ anything below is unclear. The TLA+ model in
 scheduler; where this plan and the model disagree, the model wins and the
 disagreement should be reported rather than papered over.
 
+## Progress
+
+| Phase | Status |
+|---|---|
+| 1. Pure scheduler and emitter | **Done** (2026-12-22) — 11 unit tests in `prototype/tests/test_slot_executor.py` |
+| 2. One slot through the process pool | **Done** (2026-12-22) — `serial == pool-1` on all 5 scenarios; 4 integration tests |
+| 3. Multiple slots | Not started |
+| 4/5. Failure drain, determinism, record | Not started |
+| Contingency: per-part affinity | Not needed so far |
+| 6. Record and update the notes | Not started |
+
 ---
 
 ## 0. Context the implementor must have
@@ -316,6 +327,8 @@ Logging handlers that hold `sys.stderr` follow fd 2 for the same reason.
 
 ## 2. Phase 1 — the pure scheduler and emitter
 
+**Status: done (2026-12-22).**
+
 **Goal:** `Scheduler` and `OrderedEmitter` behave exactly like `SlotCore`,
 with no craft-parts execution involved.
 
@@ -371,6 +384,8 @@ model's `Ready`/`Limit`/`Start` definitions and match them.
 ---
 
 ## 3. Phase 2 — one slot through the process pool
+
+**Status: done (2026-12-22).**
 
 **Goal:** execute a real saved plan through the forked pool with `slots=1`,
 and show that the result is identical to the in-process serial loop. This
