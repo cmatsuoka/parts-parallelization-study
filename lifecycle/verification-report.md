@@ -1,0 +1,250 @@
+# Verification report
+
+What has been checked in this investigation, with what tools, and with what
+result. This page is a snapshot: it records the state of the evidence, not the
+design rationale, which lives in [parallelization.md](parallelization.md),
+[formalization.md](formalization.md) and [assumptions.md](assumptions.md).
+
+| | |
+|---|---|
+| Date | 2026-12-22 |
+| Subject | `canonical/craft-parts` parallel execution of the lifecycle |
+| craft-parts checkout used for the harnesses | `f2e0bcf5` (the notes were written against `0f68656c`; every harness result below is identical) |
+| TLA+ tools | `tla2tools.jar` v1.8.0, TLC version 2026.12.16.022133 |
+| Apalache | 0.63.0, with Z3 5.5.0 |
+| Java | OpenJDK 25.0.5.1 |
+
+---
+
+## 1. The question
+
+Prove that a parallel execution of the craft-parts lifecycle yields the same
+result as the serial one. The working decomposition ([formalization.md](formalization.md))
+is T1 (the executed schedule is linearizable into the plan order) and T2
+(reordering independent actions does not change the result), and the concrete
+design under test is: the planner stays serial and unchanged except that it
+annotates each action with its prerequisites, and an executor with `N` slots
+dispatches any action whose prerequisites have completed
+([parallelization.md §8](parallelization.md#8-evaluation-planner-recorded-prerequisites-and-execution-slots)).
+
+## 2. Artifacts
+
+| Artifact | Contents |
+|---|---|
+| [lifecycle.md](lifecycle.md) | The implemented lifecycle: planner, executor, step lattice, shared resources, process-global state. |
+| [formalization.md](formalization.md) | What "same result" means, the T1/T2 theory, the choice of TLA+, the layered model, the proof obligations. |
+| [tla-plus.md](tla-plus.md) | A TLA+ primer aimed at this problem. |
+| [parallelization.md](parallelization.md) | What can be parallelised, the roadmap, the §8 evaluation of prerequisites and slots, the general theorem, the footprint tiers. |
+| [assumptions.md](assumptions.md) | Every assumption the result rests on, its verification status, and the open problems. |
+| [model/](model/README.md) | `LifecycleMini`, `CurrentLifecycle`, `SlotCore`, `SlotExecutor`, and the two conformance harnesses. |
+| [model/apalache/](model/apalache/) | The Apalache inductive-invariant check of §5 and the TLC cross-check of its transcription. |
+| [../validation/dsl/](../validation/dsl/README.md) | The lifecycle DSL: design, validation strategy, implementation plan. |
+| `../../prerequisites/` (outside this repo) | The `PrerequisiteSequencer` prototype, the footprint table, the 44 unit tests, and the audit and replan scripts. |
+
+## 3. Checks re-run on 2026-12-22
+
+Every TLC result below was re-run from the current tree, with the commands run
+from `lifecycle/model/` unless stated otherwise. `TLA_TOOLS` is the path to
+`tla2tools.jar`. "Documented" is the figure in the notes; "Observed" is this
+run.
+
+### 3.1 Minimal model
+
+```bash
+java -cp $TLA_TOOLS tlc2.TLC -workers auto -config LifecycleMini.cfg LifecycleMini.tla
+java -cp $TLA_TOOLS tlc2.TLC -workers auto -config LifecycleMiniShared.cfg LifecycleMini.tla
+```
+
+| Check | Documented | Observed |
+|---|---|---|
+| Disjoint paths | passes, 15 generated / 9 distinct | passes, 15 / 9 |
+| Shared path | `Converges` violated, 10 distinct | violated, 10 distinct |
+
+### 3.2 Hand-written slot plans
+
+```bash
+for c in SlotExecutorSerial SlotExecutor SlotExecutorOverlay SlotExecutorFail \
+         SlotExecutorPlanner SlotExecutorPlannerOverlay; do
+  java -cp $TLA_TOOLS tlc2.TLC -workers auto -config $c.cfg SlotExecutor.tla
+done
+```
+
+| Configuration | Expected | Observed |
+|---|---|---|
+| `SlotExecutorSerial` (1 slot, lowest, failure at 13) | pass | pass, 27 distinct |
+| `SlotExecutor` (3 slots, no overlay) | pass | pass, 244 distinct |
+| `SlotExecutorOverlay` | pass | pass, 404 distinct |
+| `SlotExecutorFail` (failures at 8 and 13) | pass | pass, 378 distinct |
+| ad hoc `Slots = 19`, failures, no overlay | pass | pass, 237 distinct |
+| ad hoc `Slots = 19`, failures, overlay | pass | pass, 381 distinct |
+| `SlotExecutorPlanner` (sequencer-only edges) | `QuiescentConverges` violated | violated |
+| `SlotExecutorPlannerOverlay` | `QuiescentConverges` violated | violated |
+
+The two ad hoc configurations are the "unbounded slots" row of
+[model/README.md §3](model/README.md#3-slotcore-and-slotexecutor-prerequisites-and-execution-slots).
+
+### 3.3 Generated instances from real sequencer plans
+
+```bash
+CRAFT_PARTS=/path/to/craft-parts TLA_TOOLS=$TLA_TOOLS \
+  python slot_conformance.py --tier all
+```
+
+| Tier | Scenarios | Documented speedup bound | Observed | Cross-step pairs |
+|---|---|---|---|---|
+| `coarse` | 22/22 agree | 1.49x | 1.49x | 83 |
+| `strict-deps` | 22/22 agree | 1.58x | 1.58x | 181 |
+| `per-part-prime` | 22/22 agree | 1.65x | 1.65x | 181 |
+
+Each scenario is checked with 1 slot and a failure, 3 slots, and 3 slots with
+two failures. The state counts match the table in
+[parallelization.md §8.7.1](parallelization.md#871-conformance-against-the-real-sequencer)
+exactly (for example `waves`: 15 / 232,226 / 229,248).
+
+### 3.4 Negative controls
+
+```bash
+python slot_conformance.py --tier coarse --mutate no-raw   # and no-waw, no-war
+```
+
+| Mutation | Documented failing scenarios | Observed |
+|---|---|---|
+| `no-raw` | 17 of 22 | 17 |
+| `no-waw` | 15 of 22 | 15 |
+| `no-war` | 8 of 22 | 8 |
+
+Each failure is a TLC `QuiescentConverges` counterexample, so the harness is
+sensitive to the edges it is supposed to check.
+
+### 3.5 Planner conformance
+
+```bash
+CRAFT_PARTS=/path/to/craft-parts TLA_TOOLS=$TLA_TOOLS python conformance.py
+```
+
+12 scenarios, all agreeing with the real `craft_parts` sequencer. For the two
+deterministic executor fixtures the real and modelled stage and prime trees also
+agree. `CurrentLifecycle.cfg` on its own passes with 12 distinct states.
+
+### 3.6 Footprint audit (A1)
+
+```bash
+cd ../../../prerequisites/verify && python audit.py
+```
+
+`dump-chain` 0 violations, `filters-organize` 0 violations, `violator` 1
+(expected: an undeclared cross-part read). The audit found two real footprint
+errors in the earlier run (every step reads the stage dir; `RERUN` cleans the
+shared trees), and the corrected table is what all the results above use.
+
+### 3.7 State-file ordering (S1)
+
+```bash
+cd ../../../prerequisites/verify && python replan.py
+```
+
+The re-plan is independent of completion order for all four scenarios and all
+four kinds of change, including tied mtimes. The negative control changes the
+re-plan in 316 of 320 unconstrained orders (80 + 78 + 80 + 78), so the check is
+sensitive.
+
+## 4. What the TLC evidence establishes
+
+For every plan exercised, every interleaving admitted by the prerequisites ends
+in the serial fold's result, with or without overlay, with injected failures,
+and with `N = 1` reproducing the plan order exactly. The two sequencer-only
+configurations and the mutation controls show that the prerequisites must
+include the conflict edges, not just the dependencies the sequencer tracks.
+
+It does not establish that the declared footprints equal the real accesses
+(A1 is partly verified), nor anything about slots that share process state
+(A2), shared caches (A3), callbacks (A4), or partial writes on failure (M1).
+
+## 5. Apalache: an inductive-invariant check
+
+TLC checks concrete plans up to the full reachable state space. To pursue a
+proof of validity rather than more testing, the general theorem
+([parallelization.md §8.7.2](parallelization.md#872-the-general-theorem)) was
+turned into an inductive invariant and checked with Apalache.
+
+**The invariant.** For the six-action plan in
+[model/apalache/SlotInductive.tla](model/apalache/SlotInductive.tla):
+
+```
+AJ == TypeOK
+   /\ started = running \cup done \cup failed
+   /\ running \cap done = {}
+   /\ running \cap failed = {}
+   /\ \A i \in running : Prereq(i) \subseteq done
+   /\ \A i \in done    : Prereq(i) \subseteq done
+   /\ \A i \in Idx     : \A x \in Res \ Reads(i) : snap[i][x] = 0
+   /\ \A i \in running : \A x \in Reads(i) : snap[i][x] = val[x]
+   /\ (Planner \/ Sufficient) => <<val, rf>> = AFold(done)
+```
+
+The last conjunct says the trees and reads-from relation equal the serial fold
+over the completed actions. `Sufficient` is the theorem's hypothesis: every
+earlier conflicting action is a transitive prerequisite.
+
+**Results** (`apalache-mc check --config=... --length=... SlotInductive.tla`):
+
+| Check | Config | Length | Result |
+|---|---|---|---|
+| `Init => AJ` | `InitAJ.cfg` | 0 | NoError |
+| `AJ /\ Next => AJ'` | `InductiveStep.cfg` | 1 | NoError |
+| `AJ => QuiescentConverges` | `ImpliesQuiescent.cfg` | 0 | NoError |
+| Negative control: sequencer-only edges, unguarded last conjunct | `InductiveStepPlanner.cfg` | 1 | **AJ violated** |
+
+The negative control's trace has `STAGE(4)` running while `BUILD(1)` finishes
+and writes `install:a`: the running action's snapshot no longer matches the
+current value, which is race R1 in the abstract model. So the check is not
+vacuous.
+
+**Transcription.** Apalache does not support recursive operators, so `Fold` and
+`Anc` are replaced by the equivalent non-recursive `AFold` and `AncN`.
+[model/apalache/TranscriptionCheck.tla](model/apalache/TranscriptionCheck.tla)
+checks with TLC that they agree with `Fold` and `Anc` on every reachable state
+of both hand plans (244 states without overlay, 404 with).
+
+**What it establishes:** for that plan, `AJ` is an inductive invariant, and it
+implies convergence for runs of any length, not just those TLC explored. That
+is the shape of the general proof, mechanized for one instance.
+
+**What it does not establish:** the general theorem. `N` and the plan are
+constants in an Apalache check, so this is still one instance. A parametric
+proof needs TLAPS (or a hand proof) over `SlotCore`. The invariant `AJ` is now
+a concrete candidate to carry there.
+
+## 6. Feasibility assessment
+
+**Technically feasible.** The design (unchanged serial plan, conflict-edge
+prerequisites, `N` slots) is sound in every model checked, the models are
+sensitive to the failure they are supposed to detect, and the serial baseline
+is reproduced exactly at `N = 1`. The obstacles are known and bounded:
+
+- Correctness is achievable without redesigning the stage/prime trees, at the
+  cost of keeping `STAGE`, `PRIME` and `OVERLAY` serial and letting each
+  `STAGE` fence the surrounding `BUILD`s. On the sample plans the weighted
+  speedup bound is 1.49x; the opt-in `strict-deps` and `per-part-prime` tiers
+  raise it to 1.58x and 1.65x but change what a build can see.
+- The remaining risk is the model-to-reality gap, not the algorithm: slot
+  isolation (A2), apt and shared caches (A3), callbacks (A4), determinism (A5),
+  partial writes on failure (M1), coverage (M2), the general theorem (M3), the
+  planner/executor model join (M4), the missing executor (M5), and enforcement
+  of the opt-in tiers (M6).
+
+## 7. Next steps
+
+1. **Build the slot executor prototype** (a process pool, since `os.chdir` and
+   process-global state rule out threads) with the drain policy and ordered
+   output, then run the `N = 1` vs `N > 1` differential tests on real projects.
+   This is the step that turns a model result into an implementation result
+   (A2, M1, M5).
+2. **Carry `AJ` to TLAPS** for the general theorem over `SlotCore`, and extend
+   the Apalache instances (overlay, failures, more plans) in the meantime.
+3. **Model the two-phase `CommitPrereq` edges** (§8.9.3) if the manifest-based
+   collision check or other atomically published resources are wanted.
+4. **Join the planner model and the executor model** (M4) so "same result" is
+   checked at the tree level for parallel runs.
+5. **Extend the runtime evidence**: the audit in CI over the integration suite,
+   cache-dir mappings for A3, and `replan.py` to overlay plans and layer hashes.

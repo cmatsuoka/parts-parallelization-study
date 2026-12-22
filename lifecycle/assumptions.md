@@ -5,7 +5,8 @@ What the parallel-execution analysis of
 relies on, which of those assumptions are verified and how, and which problems are
 still open. Update this page whenever an assumption is checked or a gap is closed.
 
-Status at `craft-parts@0f68656c`.
+Status at `craft-parts@0f68656c`. The checks were re-run at `craft-parts@f2e0bcf5`
+on 2026-12-22 with identical results ([verification-report.md](verification-report.md)).
 
 | Status | Meaning |
 |---|---|

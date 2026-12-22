@@ -133,6 +133,7 @@ Consequences for the proof obligations:
 | [tla-plus.md](tla-plus.md) | A brief introduction to TLA+: what it is, how a specification is structured, what TLC does, and how the constructs map onto the craft-parts lifecycle. |
 | [model/](model/README.md) | A checked minimal TLA+ model of the lifecycle's essential shape, with instructions for running it and what it validates. |
 | [assumptions.md](assumptions.md) | Known problems and the assumptions the parallel-execution result relies on, with the verification status of each: the footprint audit by system-call tracing, and the state-ordering check. |
+| [verification-report.md](verification-report.md) | What has been checked, with which tool, and the result: every TLC result re-run from the current tree, the Apalache inductive-invariant check, what each check establishes, and what remains. |
 | [parallelization.md](parallelization.md) | What can be parallelised and what cannot, the execution roadmap, the redesign the proof forces, and the open questions. |
 | [../validation/dsl/](../validation/dsl/README.md) | The declarative lifecycle DSL: design, validation strategy, and implementation plan. |
 
@@ -177,6 +178,7 @@ tooling can be fetched and pinned.
 | Layer-2/3 serial and parallel TLA+ specifications | Partly done — `SlotCore.tla` at the abstraction of resources and reads-from; the tree-level semantics of `CurrentLifecycle.tla` are not yet joined to it |
 | Layer-4 canonical-result fold and convergence invariant | Done at the reads-from abstraction — `Fold`, `QuiescentConverges`, `Converges` in `SlotCore.tla` |
 | Layer-5 conformance against the Python implementation | Not started |
+| Every TLC result re-run from the current tree | **Done** (2026-12-22) — [verification-report.md §3](verification-report.md#3-checks-re-run-on-2026-12-22) |
 | Apalache inductive-invariant check of the general theorem's shape (one plan) | **Done** for one plan, with a failing negative control — [verification-report.md §5](verification-report.md#5-apalache-an-inductive-invariant-check) |
 
 Before any of the modelling work starts, the open questions in
