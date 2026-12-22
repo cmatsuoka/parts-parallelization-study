@@ -417,7 +417,7 @@ sketch:
   read the variables, and the owning part's actions would become barriers.
 
 **Prototype.** The algorithm and this table are implemented in
-`craft-parts-state-machine/prerequisites/` (package `craft_parts_prereqs`):
+`prototype/` in this repo (package `craft_parts_prereqs`):
 
 - `footprints.py` holds the table, with the tiers of §8.9;
 - `tracker.py` holds the incremental algorithm;
@@ -430,7 +430,7 @@ sketch:
 It needs no change to craft-parts. It has 44 pytest tests:
 
 ```bash
-cd craft-parts-state-machine/prerequisites
+cd prototype
 /path/to/craft-parts/.venv/bin/python -m pytest -q
 ```
 
@@ -499,6 +499,49 @@ State these explicitly. The model *assumes* them; it doesn't prove them.
 
 Partitions don't change the argument. Each partition's stage and prime trees can be
 separate resources, or, as a conservative start, a single `stage` and `prime`.
+
+#### 8.5.1 Slot isolation and inter-process communication
+
+**The requirement is language-agnostic.** A slot must not share mutable runtime
+state with another slot. Every runtime has process-wide state - the working
+directory, the environment, global registries, caches, logging handlers - and
+craft-parts mutates several of them. The portable way to enforce isolation is
+**one operating-system process per slot**. Rewriting craft-parts in another
+language does not remove the problem: in Rust, for example,
+`std::env::set_current_dir` is process-global and global statics are shared the
+same way. If craft-parts is rewritten, the contract below still applies; only the
+transport changes.
+
+Threads are ruled out in the current Python implementation by
+[lifecycle.md §8.8](lifecycle.md#88-process-global-python-state) and, above all,
+by `os.chdir` (`part_handler.py:1457-1465`): under threads the cwd becomes a
+resource every action writes, so the footprint model is wrong. The GIL also
+means threads give no CPU parallelism for Python-heavy plugin code.
+
+**The IPC contract:**
+
+| Channel | What crosses it |
+|---|---|
+| Dispatch | only the action's plan index (or an equivalent opaque id) |
+| Completion | a result record: `ok`, the error type and message, and references to the captured output |
+| Shared data | the project work tree on disk - the same stage/prime/install trees and state files the serial executor already coordinates through |
+| Ordering | the prerequisites; the controller schedules, and workers never coordinate with each other |
+| Output | per-action capture; the controller emits it in plan order, cut off after the lowest failing index |
+| Failure | the drain policy of [§8.6](#86-failure-semantics), applied by the controller |
+
+No runtime object (the lifecycle manager, part list, plugin, overlay manager)
+crosses the boundary. That keeps the protocol serialisable and avoids
+duplicating live state.
+
+**In the Python prototype**, the pool is a `ProcessPoolExecutor` with an explicit
+`fork` context (Python 3.14 defaults to `forkserver`, which would not inherit the
+parent's executor). The parent sets the executor, the action list and the log
+directory as module globals before creating the pool; `fork` copies them, so only
+the integer index is pickled to the worker and only the result record is pickled
+back. Each worker redirects file descriptors 1 and 2 to per-action log files,
+which the controller reads in plan order. A future Rust implementation would keep
+the same contract with OS processes and channels (for example `std::process` plus
+pipes, or a channel crate), sharing the work tree on disk in the same way.
 
 ### 8.6 Failure semantics
 
@@ -797,7 +840,7 @@ can only go away by changing what a build sees.
 #### 8.9.2 The opt-in tiers
 
 The prototype implements two opt-in tiers next to `coarse`
-(`prerequisites/craft_parts_prereqs/footprints.py`):
+(`prototype/craft_parts_prereqs/footprints.py`):
 
 | Tier | What changes | Footprint change |
 |---|---|---|
@@ -883,7 +926,7 @@ results. Parts that have such scriptlets must keep the coarse `PRIME` footprint.
 
 1. Settle A2 (processes or threads) and the failure and output contract of §8.6.
 2. ~~Implement the footprint table and the prerequisite computation.~~ **Done as a
-   prototype** outside craft-parts (`prerequisites/`, §8.4), as a `Sequencer` subclass
+   prototype** outside craft-parts (`prototype/`, §8.4), as a `Sequencer` subclass
    hooking `_add_action`. Upstreaming it means moving the same code into `Sequencer`,
    behind a new API, with `plan()` and `Action` equality unchanged.
 3. ~~Feed real prerequisite sets to the model.~~ **Done** (§8.7.1). The harness takes the

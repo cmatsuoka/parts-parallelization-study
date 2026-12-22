@@ -5,7 +5,7 @@ For every scenario and footprint tier, this harness:
 
 1. Plans with the *real* ``craft_parts`` sequencer, wrapped by
    ``craft_parts_prereqs.PrerequisiteSequencer`` (the prototype in
-   ``../../../prerequisites``), which records each action's footprint and
+   ``../../prototype``), which records each action's footprint and
    prerequisites while the sequencer plans.  The overlay feature is disabled
    or enabled; ``Features`` is a process-wide singleton, so each feature group
    is collected in its own subprocess.
@@ -47,7 +47,7 @@ from collections import defaultdict
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-PREREQS = HERE.parents[2] / "prerequisites"
+PREREQS = HERE.parents[1] / "prototype"
 CRAFT_PARTS = os.environ.get("CRAFT_PARTS", "/home/claudio/starcraft/craft-parts")
 TLA_TOOLS = os.environ.get("TLA_TOOLS", "/tmp/opencode/tla2tools.jar")
 

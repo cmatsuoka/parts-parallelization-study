@@ -67,7 +67,7 @@ HandReads(i) ==
   IF a.type = "SKIP" THEN {} ELSE
   \* Every step's environment lists the bin dirs of its own install dir and
   \* of the stage dir that exist (environment.py:101-111).  Found by the
-  \* footprint audit, prerequisites/verify/audit.py.
+  \* footprint audit, prototype/verify/audit.py.
   {Inst(a.part), "stage"} \cup
   CASE a.step = "PULL"    -> {}
     [] a.step = "OVERLAY" -> {"overlay", Src(a.part)}

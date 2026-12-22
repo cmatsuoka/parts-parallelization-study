@@ -39,7 +39,7 @@ dispatches any action whose prerequisites have completed
 | [model/](model/README.md) | `LifecycleMini`, `CurrentLifecycle`, `SlotCore`, `SlotExecutor`, and the two conformance harnesses. |
 | [model/apalache/](model/apalache/) | The Apalache inductive-invariant check of §5 and the TLC cross-check of its transcription. |
 | [../validation/dsl/](../validation/dsl/README.md) | The lifecycle DSL: design, validation strategy, implementation plan. |
-| `../../prerequisites/` (outside this repo) | The `PrerequisiteSequencer` prototype, the footprint table, the 44 unit tests, and the audit and replan scripts. |
+| `../prototype/` | The `PrerequisiteSequencer` prototype, the footprint table, the unit tests, and the audit and replan scripts. |
 
 ## 3. Checks re-run on 2026-12-22
 
@@ -129,7 +129,7 @@ agree. `CurrentLifecycle.cfg` on its own passes with 12 distinct states.
 ### 3.6 Footprint audit (A1)
 
 ```bash
-cd ../../../prerequisites/verify && python audit.py
+cd ../../prototype/verify && python audit.py
 ```
 
 `dump-chain` 0 violations, `filters-organize` 0 violations, `violator` 1
@@ -140,7 +140,7 @@ shared trees), and the corrected table is what all the results above use.
 ### 3.7 State-file ordering (S1)
 
 ```bash
-cd ../../../prerequisites/verify && python replan.py
+cd ../../prototype/verify && python replan.py
 ```
 
 The re-plan is independent of completion order for all four scenarios and all

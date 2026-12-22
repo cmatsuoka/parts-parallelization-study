@@ -315,7 +315,7 @@ CRAFT_PARTS=/path/to/craft-parts TLA_TOOLS=/path/to/tla2tools.jar \
   /path/to/craft-parts/.venv/bin/python slot_conformance.py [--tier coarse] [-v]
 ```
 
-The harness imports the prototype from `../../../prerequisites/`
+The harness imports the prototype from `../../prototype/`
 (`craft_parts_prereqs`). It plans every scenario with the real sequencer wrapped by
 `PrerequisiteSequencer`, so the prerequisites are computed during planning, as an
 upstream implementation would compute them.

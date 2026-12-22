@@ -50,7 +50,7 @@ table that was missing two kinds of access.
 
 ## 3. A1: the footprint audit
 
-**Tool:** [`prerequisites/verify/audit.py`](../../prerequisites/verify/audit.py).
+**Tool:** [`prototype/verify/audit.py`](../prototype/verify/audit.py).
 
 It runs real craft-parts projects serially under `strace -f`, one action at a time,
 with a marker probe before each action. It attributes every file-system system call to
@@ -138,7 +138,7 @@ footprints cover every traced access
 Run it with:
 
 ```bash
-cd craft-parts-state-machine/prerequisites/verify
+cd prototype/verify
 python3 audit.py [-v] [--keep]
 ```
 
@@ -158,7 +158,7 @@ prerequisites (step-lattice edges, and `STAGE` writes the stage dir that every l
 step reads), so their relative mtime order is the same in every allowed completion
 order.
 
-**Tool:** [`prerequisites/verify/replan.py`](../../prerequisites/verify/replan.py).
+**Tool:** [`prototype/verify/replan.py`](../prototype/verify/replan.py).
 For each scenario (`independent`, `after`, `chain`, `fanin`; dump plugin with local
 sources), it:
 
@@ -185,7 +185,7 @@ state-ordering input that isn't tested); no partitions.
 Run it with:
 
 ```bash
-python3 prerequisites/verify/replan.py [-v] [--orders N]
+python3 prototype/verify/replan.py [-v] [--orders N]
 ```
 
 ---
@@ -198,7 +198,11 @@ The executor calls `os.chdir` (`part_handler.py:1457`) and uses process-wide sta
 ([lifecycle.md §8.8](lifecycle.md#88-process-global-python-state)): `lru_cache`s,
 `apt_pkg` configuration, the `Features` singleton, logging handlers. With threads,
 every footprint is wrong, because the working directory becomes a resource every action
-writes. **Plan:** slots as processes. Check by running the conformance and audit
+writes. The requirement is language-agnostic - every runtime has process-wide state (in
+Rust, `set_current_dir` and global statics) - so one OS process per slot is the portable
+answer; see
+[parallelization.md §8.5.1](parallelization.md#851-slot-isolation-and-inter-process-communication).
+**Plan:** slots as processes. Check by running the conformance and audit
 scenarios with a process-pool executor and comparing results.
 
 ### A3: shared caches and apt
