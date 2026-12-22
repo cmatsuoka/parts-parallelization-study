@@ -688,7 +688,12 @@ is a prerequisite. No later writer of such a resource has started: it would conf
 with `i`, so it would have `i` as a prerequisite. So `i` reads exactly what it reads in
 the plan. The writers of each resource are totally ordered by their prerequisites, so
 the last writer is the plan's last writer. Each step of this argument is one of the TLC
-invariants, which makes it a candidate for an inductive invariant in Apalache.
+invariants, which makes it a candidate for an inductive invariant in Apalache. An
+inductive invariant `AJ` built from these facts is now machine-checked with Apalache
+for one concrete plan, with a sequencer-only-edges negative control:
+[model/apalache/](model/apalache/) and
+[verification-report.md §5](verification-report.md#5-apalache-an-inductive-invariant-check).
+The parametric theorem over `SlotCore` is still open.
 
 #### 8.7.3 What the races would do
 
@@ -894,3 +899,6 @@ results. Parts that have such scriptlets must keep the coarse `PRIME` footprint.
 7. For more overlap between steps, decide whether `strict-deps` (§8.9) is wanted as an
    opt-in mode. If it is, model the two-phase edges of §8.9.3 in `SlotCore` before
    relying on manifest-based collision checks.
+8. Carry the Apalache-checked invariant `AJ` ([model/apalache/](model/apalache/)) to a
+   TLAPS proof of the general theorem (§8.7.2), and extend the Apalache instances to
+   overlay, failures and more plans in the meantime.

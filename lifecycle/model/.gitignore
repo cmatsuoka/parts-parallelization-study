@@ -4,3 +4,5 @@ states/
 *_TTrace_*
 # Python bytecode
 __pycache__/
+# Apalache output
+_apalache-out/

@@ -29,7 +29,7 @@ Status at `craft-parts@0f68656c`.
 | S1 | A parallel run leaves state that the next plan reads the same way | **Verified** for the tested scenarios | [§4](#4-s1-state-file-ordering-and-the-next-plan) |
 | M1 | Failed actions leave partial writes | Open; not modelled | [§6](#6-open-problems-in-the-model) |
 | M2 | Coverage: organize-to-overlay, overlay with prior state, `REAPPLY`, partitions, build slices | Open | [§6](#6-open-problems-in-the-model) |
-| M3 | The general theorem is only sketched | Open | [§6](#6-open-problems-in-the-model) |
+| M3 | The general theorem is only sketched; an inductive invariant is Apalache-checked for one plan | Partly done | [§6](#6-open-problems-in-the-model) |
 | M4 | The planner model and the executor model aren't joined | Open | [§6](#6-open-problems-in-the-model) |
 | M5 | No slot executor exists; speedups use assumed weights | Open | [§6](#6-open-problems-in-the-model) |
 | M6 | The opt-in tiers rely on an enforcement mechanism that doesn't exist | Open | [§6](#6-open-problems-in-the-model) |
@@ -253,9 +253,16 @@ Parallelism doesn't make this worse, as long as the footprints hold.
   modelled; the coarse `stage`/`prime` resource is the union over the per-partition
   trees, which is sound but conservative.
 - **M3, generality.** TLC checks concrete plans. The general theorem
-  ([parallelization.md §8.7.2](parallelization.md#872-the-general-theorem)) is a paper
-  sketch, not a TLAPS or Apalache proof. Generated instances use 3 slots; only the hand
-  plans were also checked with unbounded slots.
+  ([parallelization.md §8.7.2](parallelization.md#872-the-general-theorem)) is
+  not proved. What exists now is an inductive invariant, `AJ`, that Apalache
+  proves for one concrete plan: `Init => AJ`, `AJ /\ Next => AJ'` and
+  `AJ => QuiescentConverges`, with a sequencer-only-edges negative control that
+  violates it ([model/apalache/](model/apalache/),
+  [verification-report.md §5](verification-report.md#5-apalache-an-inductive-invariant-check)).
+  Apalache fixes `N` and the plan as constants, so this is still one instance,
+  not the theorem. A parametric proof needs TLAPS or a hand proof over
+  `SlotCore`, with `AJ` as the candidate invariant. Generated instances use 3
+  slots; only the hand plans were also checked with unbounded slots.
 - **M4, two models.** `CurrentLifecycle.tla` models the planner and tree contents;
   `SlotCore.tla` models the executor over abstract resources. They aren't joined, so the
   tree-level meaning of "same result" isn't checked for parallel runs.
@@ -273,8 +280,11 @@ Parallelism doesn't make this worse, as long as the footprints hold.
 
 1. Extend the audit to more plugins and to stage packages in an environment where
    apt is available (a container), mapping the cache dirs (A3).
-2. Run the audit over the craft-parts integration suite in CI (A1 at scale).
-3. Prototype the process-pool executor and run the audit and conformance scenarios
+2. Carry `AJ` to TLAPS: prove the general theorem over `SlotCore`
+   ([parallelization.md §8.7.2](parallelization.md#872-the-general-theorem)),
+   and extend the Apalache instances (overlay, failures, more plans) meanwhile.
+3. Run the audit over the craft-parts integration suite in CI (A1 at scale).
+4. Prototype the process-pool executor and run the audit and conformance scenarios
    with `N > 1` (A2, M5).
-4. Extend `replan.py` to overlay plans and layer hashes (S1).
-5. Model partial writes on failure in `SlotCore` (M1).
+5. Extend `replan.py` to overlay plans and layer hashes (S1).
+6. Model partial writes on failure in `SlotCore` (M1).

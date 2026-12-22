@@ -177,6 +177,7 @@ tooling can be fetched and pinned.
 | Layer-2/3 serial and parallel TLA+ specifications | Partly done — `SlotCore.tla` at the abstraction of resources and reads-from; the tree-level semantics of `CurrentLifecycle.tla` are not yet joined to it |
 | Layer-4 canonical-result fold and convergence invariant | Done at the reads-from abstraction — `Fold`, `QuiescentConverges`, `Converges` in `SlotCore.tla` |
 | Layer-5 conformance against the Python implementation | Not started |
+| Apalache inductive-invariant check of the general theorem's shape (one plan) | **Done** for one plan, with a failing negative control — [verification-report.md §5](verification-report.md#5-apalache-an-inductive-invariant-check) |
 
 Before any of the modelling work starts, the open questions in
 [parallelization.md §7](parallelization.md#7-open-questions) should be settled — in

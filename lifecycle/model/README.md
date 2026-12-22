@@ -9,6 +9,7 @@ Three TLA+ models, all checkable with TLC.
 | [`SlotExecutor.tla`](SlotExecutor.tla) | Two real plans and the footprint table, hand-transcribed, instantiating `SlotCore`, with and without overlay. |
 | [`slot_conformance.py`](slot_conformance.py) | Generates `SlotCore` instances from the real sequencer's plans and the prototype prerequisite algorithm, and runs TLC over them. |
 | [`CurrentLifecycle.tla`](CurrentLifecycle.tla) | A *faithful* model of the craft-parts **planner as implemented today**, conformance-tested against the real `craft_parts` sequencer. This is the discovery artefact the lifecycle DSL's vocabulary is derived from. |
+| [`apalache/`](apalache/) | An inductive invariant for the general theorem's shape, checked with Apalache for one plan, with a negative control and a TLC cross-check of the transcription. |
 
 ---
 
@@ -342,3 +343,38 @@ find the race by exploration. In the coarse tier, they fail 17 and 15 of 22 scen
 To add a scenario, add an entry to `EXTRA_SCENARIOS` (overlay disabled) or
 `OVERLAY_SCENARIOS`. The scenarios of `conformance.SCENARIOS` are included
 automatically.
+
+---
+
+## 4. `apalache/` — an inductive invariant, checked with Apalache
+
+Apalache 0.63.0 (with Z3) checks the shape of the general theorem
+([../parallelization.md §8.7.2](../parallelization.md#872-the-general-theorem)) for the
+six-action plan in [`apalache/SlotInductive.tla`](apalache/SlotInductive.tla): the
+invariant `AJ` holds initially, is preserved by `Next`, and implies
+`QuiescentConverges`. Apalache does not support recursive operators, so `Fold` and
+`Anc` are transcribed non-recursively (`AFold`, `AncN`);
+[`apalache/TranscriptionCheck.tla`](apalache/TranscriptionCheck.tla) checks with TLC
+that the transcription agrees with the originals on every reachable state of both hand
+plans.
+
+```bash
+cd apalache
+apalache-mc check --config=InitAJ.cfg --length=0 --no-deadlock SlotInductive.tla
+apalache-mc check --config=InductiveStep.cfg --length=1 --no-deadlock SlotInductive.tla
+apalache-mc check --config=ImpliesQuiescent.cfg --length=0 --no-deadlock SlotInductive.tla
+apalache-mc check --config=InductiveStepPlanner.cfg --length=1 --no-deadlock SlotInductive.tla
+```
+
+The first three report no error; the last, which uses the sequencer-only edges and
+drops the `Sufficient` guard, violates `AJ` and must fail. From the directory of this
+README, the transcription cross-check is:
+
+```bash
+java -cp $TLA_TOOLS tlc2.TLC -workers auto -metadir /tmp/tlcstates \
+  -config apalache/TranscriptionCheck.cfg apalache/TranscriptionCheck.tla
+```
+
+Set `Overlay = TRUE` in `apalache/TranscriptionCheck.cfg` to check the overlay plan
+(404 distinct states instead of 244). Results and caveats:
+[../verification-report.md §5](../verification-report.md#5-apalache-an-inductive-invariant-check).
