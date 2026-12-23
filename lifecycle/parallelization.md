@@ -73,6 +73,66 @@ Two of these deserve emphasis:
 
 ## 3. The roadmap
 
+### Phase 0 — preparatory simplifications
+
+Two craft-parts changes before the executor work. Neither is required for
+correctness; both shrink what the rest of this document has to analyse.
+
+#### 0.1 Remove the backstage channel and the `use-*` plugins
+
+The backstage tree is a second shared cross-part channel beside the stage tree,
+used only by the package-manager `use-*` plugins and by the plugins that consume
+what they export. Removing it before the executor work simplifies the resource
+inventory (`STAGE` would write only the stage tree) and decouples the plugins.
+
+- **Remove**: the `use-*` plugins (`cargo-use`, `go-use`, `gradle-use`,
+  `maven-use`, `npm-use`) with their registration in `plugins.py`, docs and
+  tests; the export→backstage migration in `STAGE`
+  (`step_handler.py:221-251`); `clean_backstage` (`migration.py:202-221`,
+  called from `part_handler.py:1182-1188`); the project `backstage` directory
+  (`dirs.py:59`) and `part_export_dir` if nothing else writes it.
+- **Update the consumers in the same change**: `rust_plugin` (cargo registry,
+  `rust_plugin.py:365`), `npm_plugin` (npm cache, `:197-199`), `gradle_plugin`
+  (maven-use, `:148`), `go_plugin` (go-use, `:144`) and `ruby_plugin` (gem
+  cache under `ruby-use-bundler`, `:323-344`). Otherwise the tree is still
+  live.
+- **Compatibility**: this is not opt-in, so it needs a deprecation or
+  major-version decision under craft-parts' backward-compatibility rule; the
+  plugins are the public surface here, not the executor.
+- **Why it helps the parallel work**: after it, `STAGE` writes only the stage
+  tree, the audit mapping loses the `backstage` alias, and the shared staging
+  resources are just `stage` and `prime`.
+- **Check**: plugin unit and integration tests updated; the footprint audit
+  shows no access under `backstage`.
+
+After this, the rest of this document assumes that backstage does not exist.
+
+#### 0.2 Decouple the step environment from the stage tree
+
+The environment of every action is built from
+`[part.part_install_dir, part.stage_dir]` (`environment.py:92-155`), and
+`CRAFT_STAGE` is exported to every step by `_get_global_environment`
+(`environment.py:185`). `PULL` therefore observes the stage tree through
+`PATH`, `CPPFLAGS`, `LDFLAGS` and `PKG_CONFIG_PATH`, although the pull step has
+no use for it. Make the environment construction step-aware: omit
+`part.stage_dir` from `_basic_environment_for_part` and the `CRAFT_STAGE`
+export from `_get_global_environment` for `PULL`, and for the `PRIME`
+scriptlet.
+
+- **Assumption**: for the rest of this document the `PULL` footprint no longer
+  reads `stage`, so `PULL` may overlap `STAGE`.
+- **Limit**: `PRIME`'s builtin migration still reads stage
+  (`step_handler.py:298-304`), so only PULL's read disappears and the
+  PRIME→STAGE edge stays. And this is policy, not enforcement: a scriptlet can
+  still open an absolute path unless slots are sandboxed (mount namespace,
+  chroot, Landlock).
+- **If it is reintroduced**: restore `part.stage_dir` in `paths` and the
+  `CRAFT_STAGE` export for the affected steps; re-add the `stage` read to
+  `PULL` in `prototype/craft_parts_prereqs/footprints.py` and
+  `model/SlotExecutor.tla` (this re-serialises `PULL` against `STAGE`); update
+  `step_execution_environment.rst`; and re-run `verify/audit.py`, which flags
+  the access if the table is not updated.
+
 ### Phase 1 — parallelise within the existing barriers
 
 Keep the step-major barriers. Parallelise *within* each phase. Smallest possible
@@ -388,12 +448,12 @@ The footprint vocabulary, derived from the code:
 | Action | Reads | Writes |
 |---|---|---|
 | `SKIP` | — | project variables, only if the action restores one: a variable that is marked updated and owned by `p` (`executor.py:248-255`, `infos.py:353-378`) |
-| every non-`SKIP` action | `inst(p)`, `stage` (environment: the PATH lists the bin dirs that exist, `environment.py:101-111`; found by the audit) | — |
+| every non-`SKIP` action | `inst(p)`; `stage` (environment: the PATH lists the bin dirs that exist, `environment.py:101-111`; found by the audit), except `PULL` once Phase 0.2 removes stage from its environment | — |
 | `RERUN` of step `s` | `overlay` (overlay migration state), every part's stage/prime state | `stage` if `s ≤ STAGE`; `prime` (cleans `s` and later steps, removing the part's files from the shared trees, `part_handler.py:293-295, 1195-1225`; found by the audit) |
 | `PULL` | — | `src(p)`; when it fetches stage packages, the shared apt caches and host apt state, via a global `pkgcache` resource (§8.5, A3) |
 | `OVERLAY` / `REAPPLY` | `src(p)`, `overlay` | `overlay` (an exclusive mount, so it's a write even for "reads") |
 | `BUILD` / `UPDATE` | `src(p)`, `stage`; `overlay` if `p` is a viewer | `inst(p)`; `overlay` if `p` is a viewer or organizes to the overlay |
-| `STAGE` | `inst(q)` for **every** part `q`; `stage`; `overlay` if `p` has overlay content | `stage` (including backstage) |
+| `STAGE` | `inst(q)` for **every** part `q`; `stage`; `overlay` if `p` has overlay content | `stage` (today including backstage; assumed removed by Phase 0) |
 | `PRIME` | `stage`, `prime` | `prime` |
 | any non-`SKIP` action of a part that adopts a project variable | project variables | project variables |
 | any non-`SKIP` action whose step has a user scriptlet (`override-*`, `overlay-script`) | project variables (`craftctl get`) | — |
@@ -422,12 +482,13 @@ sketch:
 - `footprints.py` holds the table, with the tiers of §8.9;
 - `tracker.py` holds the incremental algorithm;
 - `sequencer.py` holds `PrerequisiteSequencer`, a subclass of the real
-  `craft_parts.sequencer.Sequencer` that hooks `_add_action` and leaves the decisions
-  untouched;
+  `craft_parts.sequencer.Sequencer` that hooks `_record_action` and leaves the
+  decisions untouched;
 - `attach(lifecycle_manager, tier)` swaps the sequencer of an existing
   `LifecycleManager`.
 
-It needs no change to craft-parts. It has 44 pytest tests:
+It needs no change to craft-parts beyond the `_record_action` hook of the
+`experimental/parallel-slots` branch. It has 85 pytest tests:
 
 ```bash
 cd prototype
@@ -451,6 +512,70 @@ break those tests. Return the prerequisites beside the plan instead, for example
 new `plan_graph()` that returns `(actions, prerequisites)`. If they must go on
 `Action`, use `field(compare=False, repr=False)`. `LifecycleManager.plan()`
 (`lifecycle_manager.py:280`) and the existing `execute()` must stay unchanged.
+
+#### 8.4.1 What each step reads and writes after Phase 0
+
+This is the access table the rest of the analysis uses once Phase 0 is assumed done
+(backstage removed, stage out of the PULL environment). `p` is the acting part and `q`
+runs over all parts. Entries marked *private* cannot conflict across parts. `RUN` and
+`UPDATE` share the row unless noted.
+
+| Action | Reads | Writes |
+|---|---|---|
+| `PULL` | `inst(p)` (environment); the source origin (outside the work dir, not a resource); apt cache and host apt state when fetching stage packages; own pull state on `UPDATE` | `src(p)` (*private*); `parts/<p>/stage_packages` and `stage_snaps` (*private*); apt cache; own pull state |
+| `OVERLAY` (`RUN`, `UPDATE`, `REAPPLY`) | `src(p)`; `stage` (environment); `overlay`: the assembled stack up to its layer, the package cache | `overlay`: its own layer as the upperdir (copy-up writes land there), the shared mount and work dirs, the package cache; own overlay state |
+| `BUILD` | `src(p)`, `inst(p)` (environment), `parts/<p>/stage_packages` (*private*); `stage`; `overlay` if `p` is a viewer | `parts/<p>/build` (*private*), `inst(p)`; `overlay` if `p` is a viewer or organizes to it; own build state |
+| `STAGE` | `inst(p)` (migration), `inst(q)` for **every** `q` (collision check), `stage`, every overlay part's layer, overlay `stage_overlay` state, `inst(p)`+`stage` (environment) | `stage`; overlay `stage_overlay` state; own stage state |
+| `PRIME` | `inst(p)` (environment), `inst(p)` (fileset), `stage` (migration source), `prime`, overlay `stage_overlay` state | `prime`; overlay `prime_overlay` state; own prime state |
+| `RERUN` of `s` | `overlay`; every part's state for `s` and later steps; then the reads of `RUN s` | cleans `s` and later steps: `p`'s private dirs, `stage` if `s ≤ STAGE`, `prime`, overlay state; then the writes of `RUN s` |
+| `SKIP` | — | project variables, only if it restores one (`executor.py:248-255`) |
+| any action of a part that adopts a project variable | project variables | project variables |
+| any action with a user scriptlet | project variables (`craftctl get`) | — |
+| any action with an application callback | unknown (A4) | unknown (A4) |
+
+State is part of the table, not an exception:
+
+- **Per-part step state** (`parts/<p>/state/<step>`, *private*): every `RUN` writes its own
+  after the handler; `UPDATE` reads and rewrites/touches its own; `RERUN` removes the
+  cleaned steps' files and its cleaning reads **every** part's state for those steps
+  (`part_handler.py:1186, 1201-1214, 1603-1615`).
+- **Overlay migration state** (`work/overlay` for the default partition,
+  `work/partitions/<p>/overlay` otherwise, with `stage_overlay`/`prime_overlay`,
+  **shared**): written by `STAGE`/`PRIME`, read by `STAGE`/`PRIME` and by cleaning, and
+  unlinked by cleaning (`part_handler.py:1003, 1034, 1072, 1208, 1232-1238`).
+
+This table lists the accesses traced in the code; §8.4 lists what the prototype
+footprint models. They differ on the overlay migration state: `STAGE` records only an
+`overlay` read (and only for overlay-related parts), `PRIME` records none, and cleaning
+unlinks the state although it is modelled as a read. This is harmless in the coarse
+tier because those actions also touch the shared stage and prime trees, which already
+serialise them; in `per-part-prime`, two `PRIME`s of different parts could otherwise
+run together and race on `prime_overlay`. Declaring the state as an `overlay` resource
+is a model change that must be made together with the TLA+ hand table.
+
+The resource inventory this implies:
+
+- **Shared**: `stage`, `prime`, `overlay`, `project-vars`, `pkgcache` (assumed for
+  A3's apt access, not emitted by any footprint yet; plus `build-slices` when build
+  slices are enabled).
+- **Per part**: `src:p`, `install:p`; `build:p` and the step state are private and never
+  need a resource. The part layer dirs are private but are consumed through `overlay`.
+- `install:p` stays cross-part for one reason only: `STAGE`'s collision check reads every
+  part's install dir (`executor.py:257-260`). The environment reads only the acting part's
+  own install dir.
+- `src:p` is only touched by same-part actions. It is a resource only to stay sound
+  against scriptlets that ignore the policy and cross part boundaries.
+
+What changes relative to the pre-Phase-0 table: `PULL` no longer reads `stage`, so
+`PULL` may overlap `STAGE`; backstage is gone and `stage` denotes only the stage tree.
+Everything else is unchanged: `BUILD` still fences `STAGE` through its `stage` read and
+the collision check, `PRIME` still waits for `STAGE`, `STAGE`/`PRIME` still serialise on
+the shared trees, overlay-touching actions still form one chain, and project-variable
+writes still serialise. The measured figures in §8.7.1 and §8.8 predate Phase 0; the
+effect of the one new overlap is small and not measured. The prototype
+(`prototype/craft_parts_prereqs/footprints.py`) and the TLA+ hand table
+(`model/SlotExecutor.tla`) still encode the pre-Phase-0 table; they change with the
+code, not with this assumption.
 
 ### 8.5 Assumptions the correctness argument rests on
 
@@ -783,7 +908,7 @@ The conflict edges are coarse, so it's worth knowing what they leave:
 
 - **`PULL`** conflicts only with its own part's later steps, and with A3's cache
   resource if one is added. All `PULL`s can run concurrently, and they overlap with
-  `OVERLAY` and `BUILD` of other parts.
+  `OVERLAY` and `BUILD` of other parts; after Phase 0.2 also with `STAGE`.
 - **`BUILD`** conflicts with every `STAGE` (it reads `stage`, and the collision check
   reads its install dir). A `STAGE` therefore acts as a **fence**: `BUILD`s before it
   in the plan finish first, and `BUILD`s after it wait. Between fences, `BUILD`s run
@@ -932,7 +1057,7 @@ results. Parts that have such scriptlets must keep the coarse `PRIME` footprint.
 1. Settle A2 (processes or threads) and the failure and output contract of §8.6.
 2. ~~Implement the footprint table and the prerequisite computation.~~ **Done as a
    prototype** outside craft-parts (`prototype/`, §8.4), as a `Sequencer` subclass
-   hooking `_add_action`. Upstreaming it means moving the same code into `Sequencer`,
+   hooking `_record_action`. Upstreaming it means moving the same code into `Sequencer`,
    behind a new API, with `plan()` and `Action` equality unchanged.
 3. ~~Feed real prerequisite sets to the model.~~ **Done** (§8.7.1). The harness takes the
    prerequisites from the sequencer itself and cross-checks them with an independent
