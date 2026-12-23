@@ -364,13 +364,19 @@ def _first_difference(base: object, other: object, path: str = "") -> str | None
     return None
 
 
-def compare(observations: dict[str, Observation]) -> list[str]:
+def compare(
+    observations: dict[str, Observation],
+    *,
+    policy: str = "lowest",
+) -> list[str]:
     """Compare every mode against the serial baseline."""
     problems: list[str] = []
     base = observations["serial"]
     for mode, observed in observations.items():
         if mode == "serial":
             continue
+        # With the lowest policy, one slot follows the serial order exactly,
+        # even after a failure.  The "any" policy can run later actions first.
         strict = mode == "pool-1" or base.failure is None
         if observed.failure != base.failure:
             problems.append(
@@ -413,7 +419,12 @@ def _mode_slots(mode: str, default: int) -> int | None:
     raise ValueError(f"unknown mode {mode!r}")
 
 
-def check_scenario(  # noqa: PLR0913
+# Scenarios where more than one action must actually run at once for the
+# multi-slot check to mean anything.
+REQUIRED_CONCURRENCY = {"two-parts": 2, "fan": 2}
+
+
+def run_scenario(  # noqa: PLR0913
     name: str,
     base: Path,
     *,
@@ -421,8 +432,12 @@ def check_scenario(  # noqa: PLR0913
     slots: int = 3,
     policy: str = "lowest",
     verbose: bool = False,
-) -> list[str]:
-    """Run one scenario in every mode and return the differences."""
+) -> tuple[dict[str, Observation], dict[str, RunRecord]]:
+    """Run one scenario in every mode and return observations and records.
+
+    The serial baseline is always executed, even if it is not in ``modes``,
+    because every comparison is against it.
+    """
     scenario = SCENARIOS[name]
     spec = _spec(scenario["parts"])
     base.mkdir(parents=True, exist_ok=True)
@@ -430,8 +445,10 @@ def check_scenario(  # noqa: PLR0913
     if verbose:
         print(f"{name}: {len(actions)} actions")
 
+    executed = modes if "serial" in modes else ("serial", *modes)
     observations: dict[str, Observation] = {}
-    for mode in modes:
+    records: dict[str, RunRecord] = {}
+    for mode in executed:
         run_dir = base / mode
         lcm = make_manager(run_dir, spec)
         write_fixtures(lcm, scenario.get("files", {}))
@@ -450,13 +467,53 @@ def check_scenario(  # noqa: PLR0913
                 policy,
             )
         observations[mode] = observe(record)
+        records[mode] = record
         if verbose:
-            detail = f", max concurrent {record.max_concurrent}" if record.max_concurrent else ""
+            detail = (
+                f", max concurrent {record.max_concurrent}"
+                if record.max_concurrent
+                else ""
+            )
             print(
                 f"{name}/{mode}: failure {record.failure}, "
                 f"{len(record.outputs)} outputs{detail}"
             )
-    return compare(observations)
+    return observations, records
+
+
+def check_scenario(  # noqa: PLR0913
+    name: str,
+    base: Path,
+    *,
+    modes: tuple[str, ...] = ("serial", "pool-1"),
+    slots: int = 3,
+    policy: str = "lowest",
+    verbose: bool = False,
+) -> list[str]:
+    """Run one scenario in every mode and return the differences."""
+    observations, records = run_scenario(
+        name,
+        base,
+        modes=modes,
+        slots=slots,
+        policy=policy,
+        verbose=verbose,
+    )
+    problems = compare(observations, policy=policy)
+    required = REQUIRED_CONCURRENCY.get(name, 0)
+    for mode, record in records.items():
+        slots_for_mode = _mode_slots(mode, slots)
+        if (
+            required
+            and slots_for_mode is not None
+            and slots_for_mode > 1
+            and record.max_concurrent is not None
+            and record.max_concurrent < required
+        ):
+            problems.append(
+                f"{mode}: max concurrent {record.max_concurrent} < {required}"
+            )
+    return problems
 
 
 def main(argv: list[str] | None = None) -> int:

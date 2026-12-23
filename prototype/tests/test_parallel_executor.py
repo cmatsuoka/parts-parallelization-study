@@ -29,3 +29,21 @@ def test_pool_one_matches_serial(name: str, tmp_path: Path) -> None:
         name, tmp_path, modes=("serial", "pool-1"), slots=1
     )
     assert problems == []
+
+
+@pytest.mark.parametrize("name", list(parallel.SCENARIOS))
+def test_pool_three_matches_serial(name: str, tmp_path: Path) -> None:
+    """Three pool slots give the serial result, with real concurrency."""
+    problems = parallel.check_scenario(
+        name, tmp_path, modes=("serial", "pool-1", "pool-3"), slots=3
+    )
+    assert problems == []
+
+
+@pytest.mark.parametrize("name", ["two-parts", "chain", "fan", "organized"])
+def test_any_policy_matches_serial(name: str, tmp_path: Path) -> None:
+    """The other dispatch policy gives the same observation."""
+    problems = parallel.check_scenario(
+        name, tmp_path, modes=("pool-1", "pool-3"), slots=3, policy="any"
+    )
+    assert problems == []

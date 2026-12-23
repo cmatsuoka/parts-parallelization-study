@@ -18,7 +18,7 @@ disagreement should be reported rather than papered over.
 |---|---|
 | 1. Pure scheduler and emitter | **Done** (2026-12-22) — 11 unit tests in `prototype/tests/test_slot_executor.py` |
 | 2. One slot through the process pool | **Done** (2026-12-22) — `serial == pool-1` on all 5 scenarios; 4 integration tests |
-| 3. Multiple slots | Not started |
+| 3. Multiple slots | **Done** (2026-12-22) — `serial == pool-1 == pool-3` on all 5 scenarios, with 2–3 actions really running at once; the `any` policy also agrees |
 | 4/5. Failure drain, determinism, record | Not started |
 | Contingency: per-part affinity | Not needed so far |
 | 6. Record and update the notes | Not started |
@@ -459,6 +459,8 @@ This must hold for trees, state files, output sequence and failure records.
 ---
 
 ## 4. Phase 3 — multiple slots
+
+**Status: done (2026-12-22).**
 
 **Goal:** `pool-3` gives the same result as `pool-1` for every scenario, and
 the schedule really uses more than one slot.
