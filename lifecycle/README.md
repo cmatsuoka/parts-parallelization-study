@@ -180,6 +180,7 @@ tooling can be fetched and pinned.
 | Layer-5 conformance against the Python implementation | Not started |
 | Every TLC result re-run from the current tree | **Done** (2026-12-22) — [verification-report.md §3](verification-report.md#3-checks-re-run-on-2026-12-22) |
 | Apalache inductive-invariant check of the general theorem's shape (one plan) | **Done** for one plan, with a failing negative control — [verification-report.md §5](verification-report.md#5-apalache-an-inductive-invariant-check) |
+| TLAPS proof of the general theorem over `SlotCore` | Started — the supporting lemmas and the `Finish` preservation are checked for arbitrary plans; the invariant assembly is still omitted — [verification-report.md §5.1](verification-report.md#51-tlaps-the-parametric-proof-module-in-progress) |
 
 Before any of the modelling work starts, the open questions in
 [parallelization.md §7](parallelization.md#7-open-questions) should be settled — in

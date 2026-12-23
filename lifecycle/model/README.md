@@ -10,6 +10,7 @@ Three TLA+ models, all checkable with TLC.
 | [`slot_conformance.py`](slot_conformance.py) | Generates `SlotCore` instances from the real sequencer's plans and the prototype prerequisite algorithm, and runs TLC over them. |
 | [`CurrentLifecycle.tla`](CurrentLifecycle.tla) | A *faithful* model of the craft-parts **planner as implemented today**, conformance-tested against the real `craft_parts` sequencer. This is the discovery artefact the lifecycle DSL's vocabulary is derived from. |
 | [`apalache/`](apalache/) | An inductive invariant for the general theorem's shape, checked with Apalache for one plan, with a negative control and a TLC cross-check of the transcription. |
+| [`tlaps/`](tlaps/SlotCoreProof.tla) | The general theorem over `SlotCore` in TLAPS: the supporting lemmas and the `Finish` preservation are checked; the invariant assembly is still omitted. |
 
 ---
 
@@ -378,3 +379,24 @@ java -cp $TLA_TOOLS tlc2.TLC -workers auto -metadir /tmp/tlcstates \
 Set `Overlay = TRUE` in `apalache/TranscriptionCheck.cfg` to check the overlay plan
 (404 distinct states instead of 244). Results and caveats:
 [../verification-report.md §5](../verification-report.md#5-apalache-an-inductive-invariant-check).
+
+---
+
+## 5. `tlaps/` - the parametric proof module
+
+[`tlaps/SlotCoreProof.tla`](tlaps/SlotCoreProof.tla) carries the invariant to
+TLAPS over `SlotCore` with the plan parameters as constants, instead of the one
+fixed plan of `apalache/`. TLAPS is installed outside the repository, in
+`../tools`; from the repository root:
+
+```bash
+../tools/tlapm --nofp lifecycle/model/tlaps/SlotCoreProof.tla
+```
+
+`tlapm` rejects `RECURSIVE` operator definitions, so the module uses the
+non-recursive `AFold` (as `apalache/SlotInductive.tla` does) and a
+closure-form `Sufficient`. The last-writer lemmas, `NoConflictRunning`, the
+`Finish` preservation `FinishMain`, and `AJ => QConv` are checked; the
+assembly `Init => AJ` and `AJ /\ [Next]_vars => AJ'` is still omitted, so the
+theorem is not yet proved. Status and the practical notes for continuing:
+[../verification-report.md §5.1](../verification-report.md#51-tlaps-the-parametric-proof-module-in-progress).

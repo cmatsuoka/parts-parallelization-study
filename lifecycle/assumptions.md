@@ -30,7 +30,7 @@ on 2026-12-22 with identical results ([verification-report.md](verification-repo
 | S1 | A parallel run leaves state that the next plan reads the same way | **Verified** for the tested scenarios | [§4](#4-s1-state-file-ordering-and-the-next-plan) |
 | M1 | Failed actions leave partial writes | Open; not modelled; the prototype compares only the serial prefix | [§6](#6-open-problems-in-the-model) |
 | M2 | Coverage: organize-to-overlay, overlay with prior state, `REAPPLY`, partitions, build slices | Open | [§6](#6-open-problems-in-the-model) |
-| M3 | The general theorem is only sketched; an inductive invariant is Apalache-checked for one plan | Partly done | [§6](#6-open-problems-in-the-model) |
+| M3 | The general theorem is not proved; an inductive invariant is Apalache-checked for one plan and a TLAPS module checks its supporting lemmas for arbitrary plans | Partly done | [§6](#6-open-problems-in-the-model) |
 | M4 | The planner model and the executor model aren't joined | Open | [§6](#6-open-problems-in-the-model) |
 | M5 | No slot executor in craft-parts; speedups use assumed weights | Prototype exists; not integrated | [§6](#6-open-problems-in-the-model) |
 | M6 | The opt-in tiers rely on an enforcement mechanism that doesn't exist | Open | [§6](#6-open-problems-in-the-model) |
@@ -283,8 +283,18 @@ Parallelism doesn't make this worse, as long as the footprints hold.
   violates it ([model/apalache/](model/apalache/),
   [verification-report.md §5](verification-report.md#5-apalache-an-inductive-invariant-check)).
   Apalache fixes `N` and the plan as constants, so this is still one instance,
-  not the theorem. A parametric proof needs TLAPS or a hand proof over
-  `SlotCore`, with `AJ` as the candidate invariant. Generated instances use 3
+  not the theorem. A parametric TLAPS module now exists
+  ([model/tlaps/](model/tlaps/),
+  [verification-report.md §5.1](verification-report.md#51-tlaps-the-parametric-proof-module-in-progress)):
+  over `SlotCore` with the plan parameters as constants, it machine-checks the
+  last-writer and prerequisite lemmas, `NoConflictRunning`, and the `Finish`
+  preservation of `<<val, rf>> = AFold(done)`, but the assembly of the
+  inductive invariant (`Init => AJ`, `AJ /\ [Next]_vars => AJ'`) is still
+  omitted, so the theorem is not obtained yet. It also assumes `PlanRes`
+  (`Reads(i), Writes(i) \subseteq Res`), and `tlapm` rejects the recursive
+  `Fold` and `Anc`, so the module uses the non-recursive `AFold` and a
+  closure-form `Sufficient` whose equivalence with the originals is
+  TLC-checked (transcription) or argued, not proved. Generated instances use 3
   slots; only the hand plans were also checked with unbounded slots.
 - **M4, two models.** `CurrentLifecycle.tla` models the planner and tree contents;
   `SlotCore.tla` models the executor over abstract resources. They aren't joined, so the
@@ -305,9 +315,13 @@ Parallelism doesn't make this worse, as long as the footprints hold.
 
 1. Extend the audit to more plugins and to stage packages in an environment where
    apt is available (a container), mapping the cache dirs (A3).
-2. Carry `AJ` to TLAPS: prove the general theorem over `SlotCore`
-   ([parallelization.md §8.7.2](parallelization.md#872-the-general-theorem)),
-   and extend the Apalache instances (overlay, failures, more plans) meanwhile.
+2. Finish the TLAPS assembly over `SlotCore`
+   ([parallelization.md §8.7.2](parallelization.md#872-the-general-theorem)):
+   [model/tlaps/SlotCoreProof.tla](model/tlaps/SlotCoreProof.tla) already
+   checks the supporting lemmas and the `Finish` preservation, so what remains
+   is `Init => AJ` and `AJ /\ [Next]_vars => AJ'`
+   ([verification-report.md §5.1](verification-report.md#51-tlaps-the-parametric-proof-module-in-progress)).
+   Extend the Apalache instances (overlay, failures, more plans) meanwhile.
 3. Run the audit over the craft-parts integration suite in CI (A1 at scale).
 4. Run the audit and conformance scenarios with the slot executor prototype at
    `N > 1`, and integrate the prototype into craft-parts (A2, M5).

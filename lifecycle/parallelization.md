@@ -736,7 +736,11 @@ inductive invariant `AJ` built from these facts is now machine-checked with Apal
 for one concrete plan, with a sequencer-only-edges negative control:
 [model/apalache/](model/apalache/) and
 [verification-report.md §5](verification-report.md#5-apalache-an-inductive-invariant-check).
-The parametric theorem over `SlotCore` is still open.
+The parametric theorem over `SlotCore` is still open: a TLAPS module
+([model/tlaps/SlotCoreProof.tla](model/tlaps/SlotCoreProof.tla)) now
+machine-checks the supporting lemmas and the preservation step for arbitrary
+plans, but the inductive-invariant assembly is not finished
+([verification-report.md §5.1](verification-report.md#51-tlaps-the-parametric-proof-module-in-progress)).
 
 #### 8.7.3 What the races would do
 
