@@ -19,7 +19,7 @@ disagreement should be reported rather than papered over.
 | 1. Pure scheduler and emitter | **Done** (2026-12-22) — 11 unit tests in `prototype/tests/test_slot_executor.py` |
 | 2. One slot through the process pool | **Done** (2026-12-22) — `serial == pool-1` on all 5 scenarios; 4 integration tests |
 | 3. Multiple slots | **Done** (2026-12-22) — `serial == pool-1 == pool-3` on all 5 scenarios, with 2–3 actions really running at once; the `any` policy also agrees |
-| 4/5. Failure drain, determinism, record | Not started |
+| 4/5. Failure drain, determinism, record | **Done** (2026-12-22) — failure records and serial-prefix observations are checked across pool modes; all successful scenarios have repeated `pool-3` determinism and fresh re-plan action-set checks |
 | Contingency: per-part affinity | Not needed so far |
 | 6. Record and update the notes | Not started |
 
@@ -489,6 +489,8 @@ contingency in §6 and re-run. Record the finding either way.
 ---
 
 ## 5. Phase 4/5 — failure drain, determinism, and the record
+
+**Status: done (2026-12-22).**
 
 ### 5.1 Scenario set (exact)
 

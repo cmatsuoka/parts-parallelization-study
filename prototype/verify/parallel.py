@@ -144,6 +144,7 @@ class RunRecord:
     failure: tuple[int, str, str] | None
     work_dir: Path
     part_names: list[str]
+    action_keys: list[tuple[str, str, str]]
     max_concurrent: int | None = None
 
 
@@ -189,6 +190,19 @@ def plan_once(
     return actions, sequencer.prerequisites, sequencer.footprints
 
 
+def action_key(action) -> tuple[str, str, str]:  # noqa: ANN001
+    """Return the stable identity used by the re-plan check."""
+    return (action.part_name, action.step.name, action.action_type.name)
+
+
+def replan_keys(base: Path, spec: dict) -> set[tuple[str, str, str]]:
+    """Plan a fresh manager over an executed work tree."""
+    Features.reset()
+    lcm = make_manager(base, spec)
+    attach(lcm, Tier.COARSE)
+    return {action_key(action) for action in lcm.plan(Step.PRIME)}
+
+
 def run_serial(
     lcm: LifecycleManager, actions: list, capture_dir: Path
 ) -> RunRecord:
@@ -219,6 +233,7 @@ def run_serial(
         failure=failure,
         work_dir=lcm.project_info.dirs.work_dir,
         part_names=[part.name for part in lcm._sequencer._part_list],  # noqa: SLF001
+        action_keys=[action_key(action) for action in actions],
     )
 
 
@@ -255,6 +270,7 @@ def run_pool(  # noqa: PLR0913
         failure=failure,
         work_dir=lcm.project_info.dirs.work_dir,
         part_names=[part.name for part in lcm._sequencer._part_list],  # noqa: SLF001
+        action_keys=[action_key(action) for action in actions],
         max_concurrent=result.max_concurrent,
     )
 
@@ -368,6 +384,7 @@ def compare(
     observations: dict[str, Observation],
     *,
     policy: str = "lowest",
+    action_keys: list[tuple[str, str, str]] | None = None,
 ) -> list[str]:
     """Compare every mode against the serial baseline."""
     problems: list[str] = []
@@ -377,7 +394,7 @@ def compare(
             continue
         # With the lowest policy, one slot follows the serial order exactly,
         # even after a failure.  The "any" policy can run later actions first.
-        strict = mode == "pool-1" or base.failure is None
+        strict = base.failure is None or (mode == "pool-1" and policy == "lowest")
         if observed.failure != base.failure:
             problems.append(
                 f"{mode}: failure {observed.failure!r} != {base.failure!r}"
@@ -396,9 +413,22 @@ def compare(
                     problems.append(f"{mode}: {difference}")
         else:
             # After a failure, in-flight actions may have changed the trees and
-            # written later state.  Only the state the serial run produced is
-            # required to match.
+            # written later state.  Every entry produced by the serial prefix
+            # must still match, while entries created only by in-flight actions
+            # are allowed to differ.
+            for tree_name, base_tree in base.trees.items():
+                observed_tree = observed.trees.get(tree_name, {})
+                for key, value in base_tree.items():
+                    if observed_tree.get(key) != value:
+                        problems.append(f"{mode}: tree {tree_name}/{key} differs")
+            failure_index = base.failure[0] if base.failure is not None else len(action_keys or [])
+            prefix_state_keys = {
+                f"parts/{part}/state/{step.lower()}"
+                for part, step, _ in (action_keys or [])[:failure_index]
+            }
             for key, value in base.states.items():
+                if key not in prefix_state_keys:
+                    continue
                 if observed.states.get(key) != value:
                     problems.append(f"{mode}: state {key} differs")
     return problems
@@ -499,7 +529,18 @@ def check_scenario(  # noqa: PLR0913
         policy=policy,
         verbose=verbose,
     )
-    problems = compare(observations, policy=policy)
+    problems = compare(
+        observations,
+        policy=policy,
+        action_keys=records["serial"].action_keys,
+    )
+    spec = _spec(SCENARIOS[name]["parts"])
+    expected_replan = replan_keys(base / "serial", spec)
+    for mode, record in records.items():
+        if record.failure is None:
+            actual_keys = replan_keys(base / mode, spec)
+            if actual_keys != expected_replan:
+                problems.append(f"{mode}: re-plan action set differs")
     required = REQUIRED_CONCURRENCY.get(name, 0)
     for mode, record in records.items():
         slots_for_mode = _mode_slots(mode, slots)
