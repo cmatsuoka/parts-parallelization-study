@@ -733,7 +733,8 @@ the plan. The writers of each resource are totally ordered by their prerequisite
 the last writer is the plan's last writer. Each step of this argument is one of the TLC
 invariants, which makes it a candidate for an inductive invariant in Apalache. An
 inductive invariant `AJ` built from these facts is now machine-checked with Apalache
-for one concrete plan, with a sequencer-only-edges negative control:
+for a few concrete plans (base, overlay, and a failing action), with
+sequencer-only-edges negative controls and a reachability witness for the failure:
 [model/apalache/](model/apalache/) and
 [verification-report.md §5](verification-report.md#5-apalache-an-inductive-invariant-check).
 The parametric theorem over `SlotCore` is still open: a TLAPS module

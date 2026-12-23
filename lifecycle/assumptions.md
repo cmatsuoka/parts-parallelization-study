@@ -30,7 +30,7 @@ on 2026-12-22 with identical results ([verification-report.md](verification-repo
 | S1 | A parallel run leaves state that the next plan reads the same way | **Verified** for the tested scenarios | [§4](#4-s1-state-file-ordering-and-the-next-plan) |
 | M1 | Failed actions leave partial writes | Open; not modelled; the prototype compares only the serial prefix | [§6](#6-open-problems-in-the-model) |
 | M2 | Coverage: organize-to-overlay, overlay with prior state, `REAPPLY`, partitions, build slices | Open | [§6](#6-open-problems-in-the-model) |
-| M3 | The general theorem is not proved; an inductive invariant is Apalache-checked for one plan and a TLAPS module checks its supporting lemmas for arbitrary plans | Partly done | [§6](#6-open-problems-in-the-model) |
+| M3 | The general theorem is not proved; an inductive invariant is Apalache-checked for two plans (with and without a failure) and a TLAPS module checks its supporting lemmas for arbitrary plans | Partly done | [§6](#6-open-problems-in-the-model) |
 | M4 | The planner model and the executor model aren't joined | Open | [§6](#6-open-problems-in-the-model) |
 | M5 | No slot executor in craft-parts; speedups use assumed weights | Prototype exists; not integrated | [§6](#6-open-problems-in-the-model) |
 | M6 | The opt-in tiers rely on an enforcement mechanism that doesn't exist | Open | [§6](#6-open-problems-in-the-model) |
@@ -278,11 +278,14 @@ Parallelism doesn't make this worse, as long as the footprints hold.
 - **M3, generality.** TLC checks concrete plans. The general theorem
   ([parallelization.md §8.7.2](parallelization.md#872-the-general-theorem)) is
   not proved. What exists now is an inductive invariant, `AJ`, that Apalache
-  proves for one concrete plan: `Init => AJ`, `AJ /\ Next => AJ'` and
-  `AJ => QuiescentConverges`, with a sequencer-only-edges negative control that
-  violates it ([model/apalache/](model/apalache/),
+  proves for a few concrete plans - a base plan, an overlay plan, and a
+  failing action: `Init => AJ`, `AJ /\ Next => AJ'` and
+  `AJ => QuiescentConverges`, with sequencer-only-edges negative controls that
+  violate it, a reachability witness for the failure, and a separate check
+  that `Sufficient` holds, so the checks are not vacuous
+  ([model/apalache/](model/apalache/),
   [verification-report.md §5](verification-report.md#5-apalache-an-inductive-invariant-check)).
-  Apalache fixes `N` and the plan as constants, so this is still one instance,
+  Apalache fixes `N` and the plan as constants, so these are still instances,
   not the theorem. A parametric TLAPS module now exists
   ([model/tlaps/](model/tlaps/),
   [verification-report.md §5.1](verification-report.md#51-tlaps-the-parametric-proof-module-in-progress)):

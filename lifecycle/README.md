@@ -179,7 +179,7 @@ tooling can be fetched and pinned.
 | Layer-4 canonical-result fold and convergence invariant | Done at the reads-from abstraction — `Fold`, `QuiescentConverges`, `Converges` in `SlotCore.tla` |
 | Layer-5 conformance against the Python implementation | Not started |
 | Every TLC result re-run from the current tree | **Done** (2026-12-22) — [verification-report.md §3](verification-report.md#3-checks-re-run-on-2026-12-22) |
-| Apalache inductive-invariant check of the general theorem's shape (one plan) | **Done** for one plan, with a failing negative control — [verification-report.md §5](verification-report.md#5-apalache-an-inductive-invariant-check) |
+| Apalache inductive-invariant check of the general theorem's shape | **Done** for base, overlay and failing-action instances, with failing negative controls and a failure-reachability witness — [verification-report.md §5](verification-report.md#5-apalache-an-inductive-invariant-check) |
 | TLAPS proof of the general theorem over `SlotCore` | Started — the supporting lemmas and the `Finish` preservation are checked for arbitrary plans; the invariant assembly is still omitted — [verification-report.md §5.1](verification-report.md#51-tlaps-the-parametric-proof-module-in-progress) |
 
 Before any of the modelling work starts, the open questions in

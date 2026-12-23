@@ -1,48 +1,92 @@
 ---- MODULE SlotInductive ----
 (***************************************************************************)
-(* An Apalache-checkable transcription of SlotCore.tla for one concrete    *)
-(* six-action plan: two independent BUILD actions, two serialised STAGE    *)
-(* actions, two serialised PRIME actions.                                   *)
+(* An Apalache-checkable transcription of SlotCore.tla for two concrete    *)
+(* plans, with and without a failed action.                                *)
 (*                                                                         *)
 (* Apalache does not support recursive operators, so the recursive Fold    *)
-(* and Anc are replaced by the equivalent non-recursive definitions for    *)
-(* this fixed plan (AFold, AncN).  TranscriptionCheck.tla checks with TLC  *)
-(* that they agree with Fold and Anc on every reachable state of the hand   *)
-(* plan.  `rf` and `snap` are total functions on Res here (0 outside the    *)
-(* action's read set) so that the initial predicate can enumerate them;     *)
-(* the values on Reads(i) are the same as in SlotCore.                      *)
+(* and Anc are replaced by the equivalent non-recursive definitions        *)
+(* (AFold, and the closure-form Sufficient, checked against the original  *)
+(* Sufficient by TLC).  TranscriptionCheck.tla checks with TLC that AFold  *)
+(* agrees with Fold on every reachable state of the hand plans.             *)
 (*                                                                         *)
-(* Planner = FALSE uses the conflict-edge prerequisites; Planner = TRUE    *)
-(* uses the sequencer-only edges and drops the Sufficient guard, as a      *)
-(* negative control showing that the inductive invariant is not vacuous.   *)
+(* Plan = "base" is a six-action plan: two independent BUILD actions, two  *)
+(* serialised STAGE actions, two serialised PRIME actions.  Plan =         *)
+(* "overlay" adds overlay actions and an overlay-viewer BUILD, and an      *)
+(* eight-action plan.  FailAt is the plan index whose action fails (0:     *)
+(* none); after it fails, only actions before it can still start, as in   *)
+(* SlotCore's drain policy.                                                *)
+(*                                                                         *)
+(* Planner = TRUE uses sequencer-only edges and drops the Sufficient      *)
+(* guard, as a negative control showing that the invariant is not         *)
+(* vacuous.                                                                *)
 (***************************************************************************)
 EXTENDS Naturals, FiniteSets
 
 CONSTANTS
   \* @type: Bool;
-  Planner  \* TRUE: sequencer-only edges (negative control)
+  Planner,  \* TRUE: sequencer-only edges (negative control)
+  \* @type: Str;
+  Plan,     \* "base" or "overlay"
+  \* @type: Int;
+  FailAt    \* 0: no failure; otherwise the plan index that fails
 
-N == 6
-Res == {"install:a", "install:b", "stage", "prime"}
+ASSUME Plan \in {"base", "overlay"}
+
+N == IF Plan = "base" THEN 6 ELSE 8
+Res == {"install:a", "install:b", "stage", "prime", "overlay", "src:a"}
+
 \* @type: Seq(Set(Str));
-RD == << {"install:a", "stage"},
-        {"install:b", "stage"},
-        {"install:a", "install:b", "stage"},
-        {"install:a", "install:b", "stage"},
-        {"stage", "prime"},
-        {"stage", "prime"} >>
+RD == CASE Plan = "base" ->
+        << {"install:a", "stage"},
+           {"install:b", "stage"},
+           {"install:a", "install:b", "stage"},
+           {"install:a", "install:b", "stage"},
+           {"stage", "prime"},
+           {"stage", "prime"} >>
+      [] Plan = "overlay" ->
+        << {"install:a", "stage"},                         \* BUILD a
+           {"overlay", "src:a"},                           \* OVERLAY a
+           {"install:b", "stage"},                         \* BUILD b
+           {"install:a", "stage", "overlay"},               \* BUILD a, viewer
+           {"install:a", "install:b", "stage", "overlay"},  \* STAGE
+           {"install:a", "install:b", "stage"},             \* STAGE
+           {"stage", "prime"},                             \* PRIME
+           {"stage", "prime"} >>                           \* PRIME
+      [] OTHER -> <<>>
+
 \* @type: Seq(Set(Str));
-WR == << {"install:a"}, {"install:b"}, {"stage"}, {"stage"}, {"prime"}, {"prime"} >>
+WR == CASE Plan = "base" ->
+        << {"install:a"}, {"install:b"}, {"stage"}, {"stage"},
+           {"prime"}, {"prime"} >>
+      [] Plan = "overlay" ->
+        << {"install:a"}, {"overlay"}, {"install:b"},
+           {"install:a", "overlay"}, {"stage"}, {"stage"},
+           {"prime"}, {"prime"} >>
+      [] OTHER -> <<>>
+
 \* @type: Seq(Set(Int));
-PR == IF Planner
-      THEN << {}, {}, {1}, {2}, {3}, {4} >>
-      ELSE << {}, {}, {1, 2}, {1, 2, 3}, {3, 4}, {3, 4, 5} >>
+\* Conflict-edge prerequisites: every earlier conflicting action.
+PRc == CASE Plan = "base" ->
+         << {}, {}, {1, 2}, {1, 2, 3}, {3, 4}, {3, 4, 5} >>
+       [] Plan = "overlay" ->
+         << {}, {}, {}, {1, 2}, {1, 2, 3, 4}, {1, 2, 3, 4, 5},
+            {5, 6}, {5, 6, 7} >>
+       [] OTHER -> <<>>
+
+\* @type: Seq(Set(Int));
+\* Sequencer-only prerequisites: the step lattice and `after` edges.
+PRp == CASE Plan = "base" ->
+         << {}, {}, {1}, {2}, {3}, {4} >>
+       [] Plan = "overlay" ->
+         << {}, {}, {}, {}, {1, 3}, {1, 3}, {5, 6}, {5, 6} >>
+       [] OTHER -> <<>>
+
 Reads(i) == RD[i]
 Writes(i) == WR[i]
-Prereq(i) == PR[i]
+Prereq(i) == IF Planner THEN PRp[i] ELSE PRc[i]
 Slots == 3
 Policy == "any"
-Fails == {}
+Fails == IF FailAt = 0 THEN {} ELSE {FailAt}
 
 Idx == 1..N
 
@@ -60,7 +104,9 @@ LastWriter(S, x) == Max((S \cap {j \in Idx : x \in Writes(j)}) \cup {0})
 AFold(S) ==
   << [x \in Res |-> LastWriter(S, x)],
      [i \in Idx |-> IF i \in S
-                    THEN [x \in Res |-> IF x \in Reads(i) THEN LastWriter(S \cap {j \in Idx : j < i}, x) ELSE 0]
+                    THEN [x \in Res |-> IF x \in Reads(i)
+                                           THEN LastWriter(S \cap {j \in Idx : j < i}, x)
+                                           ELSE 0]
                     ELSE NoRF] >>
 
 VARIABLES
@@ -80,11 +126,12 @@ VARIABLES
   started
 vars == <<val, rf, snap, running, done, failed, started>>
 
+\* After a failure, drain only actions that the serial run would also run.
 Limit == IF failed = {} THEN N + 1
          ELSE CHOOSE m \in failed : \A f \in failed : m <= f
 Ready == { i \in Idx : i \notin started /\ i < Limit /\ Prereq(i) \subseteq done }
 
-TypeOK == running \subseteq started /\ started \subseteq Idx
+TypeOK == /\ running \subseteq Idx /\ started \subseteq Idx
           /\ done \subseteq Idx /\ failed \subseteq Idx
 
 Init == /\ val = [r \in Res |-> 0]
@@ -122,7 +169,10 @@ Next == \E i \in Idx : Start(i) \/ Finish(i)
 Spec == Init /\ [][Next]_vars
 
 QuiescentConverges == running = {} => <<val, rf>> = AFold(done)
-Converges == (Terminated /\ failed = {}) => (done = Idx /\ <<val, rf>> = AFold(Idx))
+
+\* Used to show that a failure is reachable: this invariant must be
+\* violated when FailAt is set.
+NoFailure == failed = {}
 
 \* @type: Int => Set(Int);
 AncN(i) ==

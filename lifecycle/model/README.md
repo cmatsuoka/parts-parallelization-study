@@ -347,37 +347,49 @@ automatically.
 
 ---
 
-## 4. `apalache/` — an inductive invariant, checked with Apalache
+## 4. `apalache/` - an inductive invariant, checked with Apalache
 
 Apalache 0.63.0 (with Z3) checks the shape of the general theorem
-([../parallelization.md §8.7.2](../parallelization.md#872-the-general-theorem)) for the
-six-action plan in [`apalache/SlotInductive.tla`](apalache/SlotInductive.tla): the
-invariant `AJ` holds initially, is preserved by `Next`, and implies
-`QuiescentConverges`. Apalache does not support recursive operators, so `Fold` and
-`Anc` are transcribed non-recursively (`AFold`, `AncN`);
-[`apalache/TranscriptionCheck.tla`](apalache/TranscriptionCheck.tla) checks with TLC
-that the transcription agrees with the originals on every reachable state of both hand
+([../parallelization.md §8.7.2](../parallelization.md#872-the-general-theorem))
+for two concrete plans in [`apalache/SlotInductive.tla`](apalache/SlotInductive.tla):
+`Plan = "base"` is a six-action plan, `Plan = "overlay"` an eight-action one
+with overlay resources and an overlay-viewer `BUILD`. `FailAt` is the plan
+index whose action fails (0: none); after it fails only actions before it can
+still start, as `SlotCore`'s drain policy does. The invariant `AJ` holds
+initially, is preserved by `Next`, and implies `QuiescentConverges`.
+
+Apalache does not support recursive operators, so `Fold` and `Anc` are
+replaced by the non-recursive `AFold` and the closure-form `Sufficient`;
+[`apalache/TranscriptionCheck.tla`](apalache/TranscriptionCheck.tla) checks
+with TLC that `AFold` agrees with `Fold` on every reachable state of the hand
 plans.
+
+From this directory (Z3 must be on `PATH`):
 
 ```bash
 cd apalache
-apalache-mc check --config=InitAJ.cfg --length=0 --no-deadlock SlotInductive.tla
-apalache-mc check --config=InductiveStep.cfg --length=1 --no-deadlock SlotInductive.tla
-apalache-mc check --config=ImpliesQuiescent.cfg --length=0 --no-deadlock SlotInductive.tla
-apalache-mc check --config=InductiveStepPlanner.cfg --length=1 --no-deadlock SlotInductive.tla
+export PATH=/path/to/z3/bin:$PATH
+for c in InitAJ InitAJOverlay InitAJFail SufficientBase SufficientOverlay; do
+  apalache-mc check --config=$c.cfg --length=0 --no-deadlock SlotInductive.tla
+done
+for c in InductiveStep InductiveStepOverlay InductiveStepFail \
+         InductiveStepPlanner InductiveStepOverlayPlanner; do
+  apalache-mc check --config=$c.cfg --length=1 --no-deadlock SlotInductive.tla
+done
+for c in ImpliesQuiescent ImpliesQuiescentOverlay ImpliesQuiescentFail; do
+  apalache-mc check --config=$c.cfg --length=0 --no-deadlock SlotInductive.tla
+done
+apalache-mc check --config=WitnessFail.cfg --length=8 --no-deadlock SlotInductive.tla
 ```
 
-The first three report no error; the last, which uses the sequencer-only edges and
-drops the `Sufficient` guard, violates `AJ` and must fail. From the directory of this
-README, the transcription cross-check is:
+| Checks | Expected |
+|---|---|
+| `InitAJ*`, `InductiveStep*`, `ImpliesQuiescent*` (base, overlay, fail) | NoError |
+| `InductiveStepPlanner` (base), `InductiveStepOverlayPlanner` (overlay) | **Error**: the sequencer-only edges violate `AJ` |
+| `WitnessFail` (`FailAt = 3`, invariant `NoFailure`) | **Error**: a failure is reachable, so the failure instance is not vacuous |
+| `SufficientBase`, `SufficientOverlay` | NoError: `Sufficient` holds, so the `AJ` checks are not vacuous |
 
-```bash
-java -cp $TLA_TOOLS tlc2.TLC -workers auto -metadir /tmp/tlcstates \
-  -config apalache/TranscriptionCheck.cfg apalache/TranscriptionCheck.tla
-```
-
-Set `Overlay = TRUE` in `apalache/TranscriptionCheck.cfg` to check the overlay plan
-(404 distinct states instead of 244). Results and caveats:
+Results and caveats:
 [../verification-report.md §5](../verification-report.md#5-apalache-an-inductive-invariant-check).
 
 ---

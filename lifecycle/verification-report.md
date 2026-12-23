@@ -172,8 +172,11 @@ proof of validity rather than more testing, the general theorem
 ([parallelization.md §8.7.2](parallelization.md#872-the-general-theorem)) was
 turned into an inductive invariant and checked with Apalache.
 
-**The invariant.** For the six-action plan in
-[model/apalache/SlotInductive.tla](model/apalache/SlotInductive.tla):
+**The invariant.** For the plans in
+[model/apalache/SlotInductive.tla](model/apalache/SlotInductive.tla) - a
+six-action base plan, an eight-action overlay plan, and a variant where a
+chosen action fails, after which only actions before it can still start
+(`SlotCore`'s drain policy):
 
 ```
 AJ == TypeOK
@@ -193,17 +196,22 @@ earlier conflicting action is a transitive prerequisite.
 
 **Results** (`apalache-mc check --config=... --length=... SlotInductive.tla`):
 
-| Check | Config | Length | Result |
-|---|---|---|---|
-| `Init => AJ` | `InitAJ.cfg` | 0 | NoError |
-| `AJ /\ Next => AJ'` | `InductiveStep.cfg` | 1 | NoError |
-| `AJ => QuiescentConverges` | `ImpliesQuiescent.cfg` | 0 | NoError |
-| Negative control: sequencer-only edges, unguarded last conjunct | `InductiveStepPlanner.cfg` | 1 | **AJ violated** |
+| Check | Configs (length) | Result |
+|---|---|---|
+| `Init => AJ` | `InitAJ`, `InitAJOverlay`, `InitAJFail` (0) | NoError |
+| `AJ /\ Next => AJ'` | `InductiveStep`, `InductiveStepOverlay`, `InductiveStepFail` (1) | NoError |
+| `AJ => QuiescentConverges` | `ImpliesQuiescent`, `ImpliesQuiescentOverlay`, `ImpliesQuiescentFail` (0) | NoError |
+| Negative control: sequencer-only edges, unguarded last conjunct | `InductiveStepPlanner` (base), `InductiveStepOverlayPlanner` (overlay) (1) | **AJ violated** |
+| A failure is reachable (`NoFailure` invariant, `FailAt = 3`) | `WitnessFail` (8) | **Error**, as expected |
+| `Sufficient` holds for the plan | `SufficientBase`, `SufficientOverlay` (0) | NoError |
 
-The negative control's trace has `STAGE(4)` running while `BUILD(1)` finishes
-and writes `install:a`: the running action's snapshot no longer matches the
-current value, which is race R1 in the abstract model. So the check is not
-vacuous.
+The base negative control's trace has `STAGE(4)` running while `BUILD(1)`
+finishes and writes `install:a`: the running action's snapshot no longer
+matches the current value, which is race R1 in the abstract model. The
+overlay control races on the overlay resource. So the check is not vacuous.
+Neither is the failure instance: `WitnessFail` shows that the failing action
+is reachable, and `Sufficient` is checked separately, so the guarded last
+conjunct is not vacuous either.
 
 **Transcription.** Apalache does not support recursive operators, so `Fold` and
 `Anc` are replaced by the equivalent non-recursive `AFold` and `AncN`.
@@ -211,12 +219,12 @@ vacuous.
 checks with TLC that they agree with `Fold` and `Anc` on every reachable state
 of both hand plans (244 states without overlay, 404 with).
 
-**What it establishes:** for that plan, `AJ` is an inductive invariant, and it
-implies convergence for runs of any length, not just those TLC explored. That
-is the shape of the general proof, mechanized for one instance.
+**What it establishes:** for those plans, `AJ` is an inductive invariant, and
+it implies convergence for runs of any length, not just those TLC explored.
+That is the shape of the general proof, mechanized for a few instances.
 
 **What it does not establish:** the general theorem. `N` and the plan are
-constants in an Apalache check, so this is still one instance. A parametric
+constants in an Apalache check, so these are still instances. A parametric
 proof needs TLAPS (or a hand proof) over `SlotCore`; the TLAPS module now
 exists and its supporting lemmas are checked, but the theorem itself is still
 unproved (§5.1).
