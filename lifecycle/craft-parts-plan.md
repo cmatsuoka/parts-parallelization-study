@@ -258,6 +258,27 @@ defaults unchanged.
 - The chosen callback and cache policies are enforced by tests.
 - The limits are listed in the docs.
 
+### Overlay execution (deferred)
+
+The overlay mount itself is visible to every worker (same mount namespace),
+but the overlay manager's layer stack, hashes and teardown bookkeeping are
+in-memory and per process. Two options to evaluate before enabling overlay
+plans:
+
+- **Parent-side execution.** Overlay-touching actions run synchronously in
+  the parent, which owns the overlay manager, while the pool runs everything
+  else. The parent's state stays authoritative, including for the epilogue
+  teardown.
+- **Per-overlay affinity.** Every overlay-touching action is pinned to one
+  dedicated worker. This keeps the filesystem consistent, but the parent's
+  overlay state goes stale, which matters for teardown.
+
+Decision criteria: exactly one process must own the overlay state for the
+whole plan, and the model already treats overlay as an exclusive resource, so
+either option keeps the modelled schedules valid as long as overlay-touching
+actions stay serialized. Real tests can run in a user namespace
+(`unshare -r -m`), where overlay mounts work without root.
+
 ---
 
 ## 6. Phase 5 - differential integration tests
