@@ -7,7 +7,7 @@ these prerequisites are checked against.
 
 from __future__ import annotations
 
-from .footprints import Footprint, PlanContext, Tier, footprint, resources
+from .footprints import Footprint, PlanContext, Tier, action_footprint, footprint, resources
 from .tracker import PrerequisiteTracker
 
 __all__ = [
@@ -15,6 +15,7 @@ __all__ = [
     "PlanContext",
     "PrerequisiteTracker",
     "Tier",
+    "action_footprint",
     "attach",
     "footprint",
     "resources",

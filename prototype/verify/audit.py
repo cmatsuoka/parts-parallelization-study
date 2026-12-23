@@ -147,13 +147,6 @@ def _run_pool(
     """
     from craft_parts_prereqs.slot_executor import SlotExecutor  # noqa: PLC0415
 
-    if any(
-        action.step.name == "OVERLAY" or "overlay" in (fp.reads | fp.writes)
-        for action, fp in zip(plan, seq.footprints)
-    ):
-        # The slot executor refuses overlay work; the serial run still covers
-        # it.  RERUN cleaning is what usually reaches overlay.
-        return "skipped: touches overlay", counter + len(plan)
     meta = {}
     for offset, (action, fp) in enumerate(zip(plan, seq.footprints)):
         number = counter + offset + 1
@@ -168,7 +161,7 @@ def _run_pool(
             seq.prerequisites,
             slots=pool,
             log_dir=records_dir.parent / f"logs-{counter}",
-            footprints=seq.footprints,
+            plan_context=seq.context,
         ).run()
     return f"max concurrent {result.max_concurrent}", counter + len(plan)
 

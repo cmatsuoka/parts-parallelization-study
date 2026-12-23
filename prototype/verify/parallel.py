@@ -47,7 +47,7 @@ for _path in (str(PROTOTYPE), CRAFT_PARTS):
 
 from craft_parts import LifecycleManager, Step  # noqa: E402
 from craft_parts.features import Features  # noqa: E402
-from craft_parts_prereqs import Tier, attach  # noqa: E402
+from craft_parts_prereqs import PlanContext, Tier, attach  # noqa: E402
 from craft_parts_prereqs.slot_executor import (  # noqa: E402
     SlotExecutor,
     _capture_fds,
@@ -196,13 +196,13 @@ def write_fixtures(lcm: LifecycleManager, files: dict[str, dict[str, str]]) -> N
 
 def plan_once(
     base: Path, spec: dict, partitions: list[str] | None = None
-) -> tuple[list, list[frozenset[int]], list]:
+) -> tuple[list, list[frozenset[int]], PlanContext]:
     """Plan once; every mode executes this same saved plan (assumption A6)."""
     Features.reset()
     lcm = make_manager(base, spec, partitions)
     sequencer = attach(lcm, Tier.COARSE)
     actions = lcm.plan(Step.PRIME)
-    return actions, sequencer.prerequisites, sequencer.footprints
+    return actions, sequencer.prerequisites, sequencer.context
 
 
 def action_key(action) -> tuple[str, str, str]:  # noqa: ANN001
@@ -254,11 +254,11 @@ def run_serial(
     )
 
 
-def run_pool(  # noqa: PLR0913
+def run_pool(
     lcm: LifecycleManager,
     actions: list,
     prerequisites: list[frozenset[int]],
-    footprints: list,
+    plan_context: PlanContext,
     capture_dir: Path,
     slots: int,
     policy: str,
@@ -274,7 +274,7 @@ def run_pool(  # noqa: PLR0913
             slots=slots,
             policy=policy,
             log_dir=capture_dir,
-            footprints=footprints,
+            plan_context=plan_context,
             emit=lambda i, out, err: emitted.append((i, out, err)),
         ).run()
     failure = None
@@ -493,7 +493,7 @@ def run_scenario(  # noqa: PLR0913
     spec = _spec(scenario["parts"])
     partitions = scenario.get("partitions")
     base.mkdir(parents=True, exist_ok=True)
-    actions, prerequisites, footprints = plan_once(
+    actions, prerequisites, plan_context = plan_once(
         base / "template", spec, partitions
     )
     if verbose:
@@ -515,7 +515,7 @@ def run_scenario(  # noqa: PLR0913
                 lcm,
                 actions,
                 prerequisites,
-                footprints,
+                plan_context,
                 capture,
                 slots_for_mode,
                 policy,

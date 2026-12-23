@@ -26,6 +26,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from .footprints import PlanContext, Tier, action_footprint
+
 __all__ = ["OrderedEmitter", "Outcome", "RunResult", "Scheduler", "SlotExecutor"]
 
 
@@ -320,7 +322,8 @@ class SlotExecutor:
     :param slots: The number of worker processes.
     :param policy: ``"lowest"`` or ``"any"``, as in :class:`Scheduler`.
     :param log_dir: Directory for the per-action captured output.
-    :param footprints: The action footprints, used only to refuse overlay work.
+    :param plan_context: Static project facts used to derive action footprints.
+    :param tier: The footprint tier selected for this executor.
     :param emit: Called as ``emit(index, out_text, err_text)`` in plan order;
         defaults to writing to this process's standard streams.
     """
@@ -334,19 +337,16 @@ class SlotExecutor:
         slots: int,
         log_dir: Path,
         policy: str = "lowest",
-        footprints: Sequence[Any] | None = None,
+        plan_context: PlanContext,
+        tier: Tier = Tier.COARSE,
         emit: Callable[[int, str, str], None] | None = None,
     ) -> None:
         if len(actions) != len(prerequisites):
             raise ValueError("actions and prerequisites must have the same length")
-        if footprints is not None and len(footprints) != len(actions):
-            raise ValueError("footprints and actions must have the same length")
-        if any(action.step.name == "OVERLAY" for action in actions):
-            raise NotImplementedError("overlay actions are not supported")
-        if footprints is not None and any(
-            "overlay" in (fp.reads | fp.writes) for fp in footprints
-        ):
-            raise NotImplementedError("actions touching the overlay are not supported")
+        footprints = [action_footprint(action, plan_context, tier) for action in actions]
+        overlay_actions = any(action.step.name == "OVERLAY" for action in actions)
+        if any("overlay" in (fp.reads | fp.writes) for fp in footprints):
+            overlay_actions = True
         self._context = execution_context
         self._actions = list(actions)
         self._prerequisites = list(prerequisites)
@@ -354,6 +354,7 @@ class SlotExecutor:
         self._policy = policy
         self._log_dir = Path(log_dir)
         self._emit = emit or _default_emit
+        self._serial_overlay = overlay_actions
 
     def run(self) -> RunResult:
         """Execute the plan and return the result.
@@ -361,15 +362,18 @@ class SlotExecutor:
         The caller owns the ``action_executor()`` context, so the prologue has
         already run in this process and the workers inherit it.
         """
-        global _WORKER_EXECUTOR, _WORKER_ACTIONS, _WORKER_LOG_DIR  # noqa: PLW0603
         self._log_dir.mkdir(parents=True, exist_ok=True)
+        scheduler = Scheduler(self._prerequisites, self._slots, self._policy)
+        if self._serial_overlay:
+            return self._run_serial_overlay()
+
+        global _WORKER_EXECUTOR, _WORKER_ACTIONS, _WORKER_LOG_DIR  # noqa: PLW0603
         _WORKER_EXECUTOR = self._context._executor  # noqa: SLF001
         _WORKER_ACTIONS = self._actions
         _WORKER_LOG_DIR = self._log_dir
 
         events: list[tuple[str, int]] = []
         emitter = OrderedEmitter(len(self._actions), self._emit)
-        scheduler = Scheduler(self._prerequisites, self._slots, self._policy)
 
         def launch(index: int) -> Future[Outcome]:
             events.append(("start", index))
@@ -387,6 +391,45 @@ class SlotExecutor:
         ) as pool:
             outcomes = scheduler.run(launch, on_done)
 
+        emitter.close()
+        return RunResult(outcomes, events)
+
+    def _run_serial_overlay(self) -> RunResult:
+        """Run an overlay-touching plan in its owning execution context.
+
+        Overlay mounts and layer state are process-local.  Keeping the complete
+        plan in the parent is conservative, but preserves the serial overlay
+        semantics until the executor can provide an explicit mount protocol.
+        """
+        outcomes: list[Outcome | None] = [None] * len(self._actions)
+        events: list[tuple[str, int]] = []
+        emitter = OrderedEmitter(len(self._actions), self._emit)
+        for index, action in enumerate(self._actions):
+            events.append(("start", index))
+            out_path = self._log_dir / f"{index:04d}.out"
+            err_path = self._log_dir / f"{index:04d}.err"
+            try:
+                with _capture_fds(out_path, err_path):
+                    self._context._executor.execute(action)  # noqa: SLF001
+            except BaseException as exc:  # noqa: BLE001 - reported like workers
+                (self._log_dir / f"{index:04d}.traceback").write_text(
+                    traceback.format_exc()
+                )
+                outcome = Outcome(
+                    index,
+                    ok=False,
+                    error_type=type(exc).__name__,
+                    error_message=str(exc),
+                    out_path=out_path,
+                    err_path=err_path,
+                )
+            else:
+                outcome = Outcome(index, ok=True, out_path=out_path, err_path=err_path)
+            outcomes[index] = outcome
+            events.append(("finish", index))
+            emitter.add(outcome)
+            if not outcome.ok:
+                break
         emitter.close()
         return RunResult(outcomes, events)
 

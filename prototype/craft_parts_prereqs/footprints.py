@@ -273,3 +273,34 @@ def footprint(  # noqa: PLR0912
         reads.add(PROJECT_VARS)
 
     return Footprint(frozenset(reads), frozenset(writes))
+
+
+def action_footprint(action, ctx: PlanContext, tier: Tier = Tier.COARSE) -> Footprint:  # noqa: ANN001
+    """Derive an action's footprint from the action and plan context."""
+    project_vars = getattr(action, "project_vars", None)
+    return footprint(
+        action.part_name,
+        action.step.name,
+        action.action_type.name,
+        ctx,
+        tier,
+        has_project_vars=restores_project_vars(project_vars, action.part_name),
+    )
+
+
+def restores_project_vars(project_vars, part_name: str) -> bool:  # noqa: ANN001
+    """Whether a skipped action restores variables owned by its part.
+
+    The executor calls ``update_from`` for every skipped action
+    (``executor.py:248-255``), but it only copies variables that are marked
+    updated and owned by the action's part (``infos.py:353-378``).
+    """
+    if project_vars is None:
+        return False
+    for value in project_vars.root.values():
+        if hasattr(value, "root"):
+            if restores_project_vars(value, part_name):
+                return True
+        elif value.updated and value.part_name == part_name:
+            return True
+    return False

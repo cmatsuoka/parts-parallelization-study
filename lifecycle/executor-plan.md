@@ -45,7 +45,7 @@ prototype/
   craft_parts_prereqs/
     __init__.py               # attach(lifecycle_manager, tier)
     footprints.py             # footprint vocabulary and tiers
-    sequencer.py              # PrerequisiteSequencer (hooks _add_action)
+    sequencer.py              # PrerequisiteSequencer (hooks _record_action)
     tracker.py                # PrerequisiteTracker
   tests/                      # 44 tests, all passing at the start
   verify/
@@ -68,8 +68,8 @@ the contingency in that phase.
 - `seq.prerequisites` is a `list[frozenset[int]]`, one entry per action,
   **0-based**, every member `< i`, and the list is aligned with the plan.
 - `seq.footprints` is the parallel list of `Footprint(reads, writes)`.
-  Resources named `overlay` mean the action touches the overlay; the
-  prototype refuses those.
+  Resources named `overlay` mean the action touches the overlay; a plan
+  containing one runs serially in the parent execution context.
 
 **Execution side** (craft-parts):
 
@@ -100,9 +100,11 @@ the contingency in that phase.
   threads (A2). Use `multiprocessing.get_context("fork")` explicitly: Python
   3.14 defaults to `forkserver`, which does **not** inherit the parent's
   executor.
-- **No overlay.** If any action's footprint touches `overlay`, raise
-  `NotImplementedError` before executing anything. Overlay needs one mount
-  point and in-memory layer state that does not survive a worker hop.
+- **Overlay fallback.** If any action's footprint touches `overlay`, execute
+  the complete saved plan serially in the parent execution context. Overlay
+  needs one mount point and in-memory layer state that does not survive a
+  worker hop; the fallback preserves correctness without claiming overlay
+  parallelism. Non-overlay plans still use the process pool.
 - **No apt, no root.** Scenarios use the `nil` plugin only, with no stage or
   build packages. Run planning/execution as the normal user.
 - **Plan once.** The plan order is not deterministic across processes
@@ -262,18 +264,32 @@ Public shape:
 ```python
 class SlotExecutor:
     def __init__(self, execution_context, actions, prerequisites, *,
-                 slots, policy="lowest", log_dir, stdout=None, stderr=None): ...
+                 slots, log_dir, policy="lowest",
+                 plan_context: PlanContext, tier: Tier = Tier.COARSE,
+                 emit=None): ...
     def run(self) -> RunResult: ...
 
 @dataclass
 class RunResult:
     outcomes: list[Outcome | None]
-    failure_index: int | None
+    events: list[tuple[str, int]]
+
+    @property
+    def failure_index(self) -> int | None: ...
+    @property
+    def max_concurrent(self) -> int: ...
 ```
+
+`PlanContext` holds the static project facts (part names, dependencies,
+overlay viewers and organizers, project-variable owners, scriptlets); the
+footprints are derived from the actions and this context, never passed in.
 
 `run()` in the parent:
 
-1. Refuse overlay-touching actions.
+1. If any action's footprint touches `overlay`, run the complete plan serially
+   in the parent context (overlay mounts and layer state are process-local)
+   and return. The scheduler is constructed first, so the prerequisite DAG is
+   validated in both paths.
 2. Set the module globals used by the worker:
    `_WORKER_EXECUTOR = execution_context._executor`,
    `_WORKER_ACTIONS = list(actions)`, `_WORKER_LOG_DIR = log_dir`.
@@ -422,9 +438,10 @@ For each scenario (definitions in §5.1) it does:
    - `serial`: open `lcm.action_executor()` and run the loop, capturing output
      per action with `_capture_fds` and recording a failure as
      `(index, type_name, message)` then stopping.
-   - `pool-1` / `pool-3`: open `lcm.action_executor()`, construct
-     `SlotExecutor(ctx, actions, prereqs, slots=1|3, policy=...,
-     log_dir=tmp/<mode>/logs)`, call `run()`, and close the context.
+    - `pool-1` / `pool-3`: open `lcm.action_executor()`, construct
+      `SlotExecutor(ctx, actions, prereqs, slots=1|3, policy=...,
+      log_dir=tmp/<mode>/logs, plan_context=context)`, call `run()`, and close
+      the context.
 4. Collect and compare observations (§5.2).
 
 Integration tests in `tests/test_parallel_executor.py` reuse the harness

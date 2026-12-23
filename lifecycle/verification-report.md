@@ -46,6 +46,47 @@ dispatches any action whose prerequisites have completed
 | [../validation/dsl/](../validation/dsl/README.md) | The lifecycle DSL: design, validation strategy, implementation plan. |
 | `../prototype/` | The `PrerequisiteSequencer` prototype, the footprint table, the slot executor prototype, the unit and integration tests, and the audit, replan and parallel differential harnesses. |
 
+## 2.1 The plan annotations in plain language
+
+The planner still produces the familiar ordered list of lifecycle actions. An
+action is one concrete occurrence such as `a BUILD RUN`, `b STAGE RUN`, or a
+`SKIP` entry emitted while dependencies are expanded. The plan position is
+part of its identity: the same `(part, step)` can occur more than once, and
+each occurrence is a separate action for scheduling purposes.
+
+Each planned action receives two related but distinct annotations:
+
+| Annotation | What it means | Why it matters |
+|---|---|---|
+| **Footprint** | The resources the action reads and writes, such as a part's source or install directory, the shared stage tree, the prime tree, overlay state, or project variables. | It describes what the action may touch. If two actions have a read/write conflict, they must retain their plan order. |
+| **Prerequisites** | The earlier plan positions that must finish before this action can start. | This is the dependency information consumed by the parallel executor to decide which actions are ready. |
+
+The prerequisites are calculated from the footprints and the planner's own
+ordering knowledge, including step order and explicit `after` dependencies.
+They are therefore derived scheduling information, not another name for a
+footprint. A footprint says *what an action touches*; prerequisites say *what
+must happen before that action*. The two can be stored together in one
+per-action metadata record, but they remain separate fields because the
+footprint is also the resource contract that can be audited and explained.
+
+The **tier** selects how finely shared resources are represented when those
+footprints are computed. It is one setting for the plan, not a choice made
+independently for each action:
+
+- `coarse` models craft-parts as implemented, with one shared `stage` resource
+  and one shared `prime` resource. This is the normal and currently supported
+  tier.
+- `strict-deps` models per-part stage trees, so a build sees only the staged
+  trees of its transitive dependencies.
+- `per-part-prime` adds per-part prime trees to `strict-deps`, followed by a
+  merge.
+
+The finer tiers can expose more parallelism, but they require an executor that
+enforces those narrower views and outputs. They are modelled and checked here
+but are not currently implemented in the executor. In every case, the action,
+footprint, and prerequisite at a given plan position must agree about the same
+tier.
+
 ## 3. Checks re-run on 2026-12-22
 
 Every TLC result below was re-run from the current tree, with the commands run
@@ -320,16 +361,17 @@ The `any` dispatch policy (highest ready index instead of lowest) also agrees in
 every scenario. Repeated `pool-3` runs of every successful scenario give
 identical observations, and a fresh plan over the completed work tree selects
 the same action set as one over the serial work tree (S1 at the executor
-level). The full prototype suite is 83 tests.
+level). The full prototype suite is 85 tests.
 
 Overlay is covered by simulation rather than execution. A scheduler-level
 simulation feeds synthetic overlay footprints through the real prerequisite
 tracker and checks that overlay-touching actions never run at the same time; a
 negative control without those edges shows the check can fail. The real slot
-executor still refuses overlay work, because the overlay manager keeps mount
-and layer state in the parent process, so organize-to-overlay is not executed
-through the pool yet. Overlay mounts do work inside a user namespace on this
-host (`unshare -r -m`), which is the path to running it later.
+executor runs an overlay-touching plan serially in the parent execution
+context, because the overlay manager keeps mount and layer state in the parent
+process; organize-to-overlay therefore executes correctly, but not through the
+pool. Overlay mounts do work inside a user namespace on this host
+(`unshare -r -m`), which is the path to running it in workers later.
 
 The footprint audit (`verify/audit.py`, now with `--pool N`) was also run
 through the slot executor. It traces every file-system call of the real
@@ -339,14 +381,15 @@ attribution:
 
 | Scenario | serial | pool-3 | max concurrent (pool-3) |
 |---|---|---|---|
-| dump-chain | 0 violations | 0 violations | 3 (one run skipped: touches overlay) |
+| dump-chain | 0 violations | 0 violations | 3 (one run serial: touches overlay) |
 | filters-organize | 0 violations | 0 violations | 2 |
 | violator | 1 (expected) | 1 (expected) | 2 |
 
 The violator deliberately reads another part's install directory without
-declaring a dependency; both modes must flag it. The skipped dump-chain run is
-the one whose `RERUN` cleaning touches the overlay resource, which the
-prototype executor refuses by design; the serial run still covers it.
+declaring a dependency; both modes must flag it. The serial dump-chain run is
+the one whose `RERUN` cleaning touches the overlay resource; the
+parent-context fallback executes it at concurrency 1, so it no longer
+contributes to the parallel maximum.
 
 Commands:
 

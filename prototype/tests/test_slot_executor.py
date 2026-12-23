@@ -10,7 +10,7 @@ from types import SimpleNamespace
 import pytest
 
 from craft_parts_prereqs import slot_executor
-from craft_parts_prereqs.footprints import Footprint
+from craft_parts_prereqs.footprints import Footprint, PlanContext
 from craft_parts_prereqs.slot_executor import (
     OrderedEmitter,
     Outcome,
@@ -238,28 +238,133 @@ def test_overlay_serialization_negative_control(monkeypatch) -> None:  # noqa: A
     assert clashes
 
 
-def test_overlay_action_refused(tmp_path: Path) -> None:
-    """The real slot executor refuses overlay steps."""
-    action = SimpleNamespace(step=SimpleNamespace(name="OVERLAY"))
-    context = SimpleNamespace(_executor=None)
-    with pytest.raises(NotImplementedError):
-        SlotExecutor(context, [action], [frozenset()], slots=2, log_dir=tmp_path)
+def test_overlay_action_uses_parent_context(tmp_path: Path) -> None:
+    """Overlay steps are accepted but execute serially in the parent."""
+    action = SimpleNamespace(
+        part_name="a",
+        step=SimpleNamespace(name="OVERLAY"),
+        action_type=SimpleNamespace(name="RUN"),
+        project_vars=None,
+    )
+    executed = []
+
+    class Executor:
+        def execute(self, value):
+            executed.append(value)
+
+    context = SimpleNamespace(_executor=Executor())
+    result = SlotExecutor(
+        context,
+        [action],
+        [frozenset()],
+        slots=2,
+        log_dir=tmp_path,
+        plan_context=PlanContext(
+            part_names=("a",), dependencies={"a": frozenset()}
+        ),
+    ).run()
+
+    assert executed == [action]
+    assert result.max_concurrent == 1
+    assert result.outcomes[0] is not None and result.outcomes[0].ok
 
 
-def test_overlay_footprint_refused(tmp_path: Path) -> None:
-    """The real slot executor refuses actions whose footprint touches overlay."""
-    action = SimpleNamespace(step=SimpleNamespace(name="BUILD"))
-    footprint = Footprint(reads=frozenset(), writes=frozenset({"overlay"}))
-    context = SimpleNamespace(_executor=None)
-    with pytest.raises(NotImplementedError):
+def test_overlay_action_uses_parent_context_from_derived_footprint(tmp_path: Path) -> None:
+    """A derived overlay footprint gets the same parent-context fallback."""
+    action = SimpleNamespace(
+        part_name="a",
+        step=SimpleNamespace(name="BUILD"),
+        action_type=SimpleNamespace(name="RUN"),
+        project_vars=None,
+    )
+    executed = []
+
+    class Executor:
+        def execute(self, value):
+            executed.append(value)
+
+    context = SimpleNamespace(_executor=Executor())
+    result = SlotExecutor(
+        context,
+        [action],
+        [frozenset()],
+        slots=2,
+        log_dir=tmp_path,
+        plan_context=PlanContext(
+            part_names=("a",),
+            dependencies={"a": frozenset()},
+            viewers=frozenset({"a"}),
+        ),
+    ).run()
+
+    assert executed == [action]
+    assert result.max_concurrent == 1
+
+
+def test_serial_overlay_stops_after_failure(tmp_path: Path) -> None:
+    """The parent fallback keeps serial failure-prefix semantics."""
+    actions = [
+        SimpleNamespace(
+            part_name="a",
+            step=SimpleNamespace(name="OVERLAY"),
+            action_type=SimpleNamespace(name="RUN"),
+            project_vars=None,
+        ),
+        SimpleNamespace(
+            part_name="a",
+            step=SimpleNamespace(name="BUILD"),
+            action_type=SimpleNamespace(name="RUN"),
+            project_vars=None,
+        ),
+    ]
+    executed = []
+
+    class Executor:
+        def execute(self, value):
+            executed.append(value)
+            if value is actions[0]:
+                raise RuntimeError("mount failed")
+
+    context = SimpleNamespace(_executor=Executor())
+    result = SlotExecutor(
+        context,
+        actions,
+        [frozenset(), frozenset()],
+        slots=2,
+        log_dir=tmp_path,
+        plan_context=PlanContext(
+            part_names=("a",),
+            dependencies={"a": frozenset()},
+            viewers=frozenset({"a"}),
+        ),
+    ).run()
+
+    assert executed == [actions[0]]
+    assert result.failure_index == 0
+    assert result.outcomes[1] is None
+
+
+def test_serial_overlay_validates_prerequisites(tmp_path: Path) -> None:
+    """The overlay fallback applies the same DAG validation as the pool path."""
+    action = SimpleNamespace(
+        part_name="a",
+        step=SimpleNamespace(name="OVERLAY"),
+        action_type=SimpleNamespace(name="RUN"),
+        project_vars=None,
+    )
+    context = SimpleNamespace(_executor=SimpleNamespace(execute=lambda _action: None))
+
+    with pytest.raises(ValueError, match="forward prerequisite"):
         SlotExecutor(
             context,
-            [action],
-            [frozenset()],
+            [action, action],
+            [{1}, set()],
             slots=2,
             log_dir=tmp_path,
-            footprints=[footprint],
-        )
+            plan_context=PlanContext(
+                part_names=("a",), dependencies={"a": frozenset()}
+            ),
+        ).run()
 
 
 def test_forward_prerequisite_rejected() -> None:

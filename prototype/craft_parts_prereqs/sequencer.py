@@ -11,32 +11,13 @@ from __future__ import annotations
 from collections.abc import Sequence
 
 from craft_parts import steps
-from craft_parts.actions import Action, ActionProperties, ActionType
-from craft_parts.infos import ProjectVarInfo
+from craft_parts.actions import Action
 from craft_parts.parts import Part
 from craft_parts.sequencer import Sequencer
 from craft_parts.steps import Step
 
-from .footprints import Footprint, PlanContext, Tier, footprint
+from .footprints import Footprint, PlanContext, Tier, footprint, restores_project_vars
 from .tracker import PrerequisiteTracker
-
-
-def restores_project_vars(project_vars: ProjectVarInfo | None, part_name: str) -> bool:
-    """Whether a SKIP action changes the project variables when executed.
-
-    The executor calls ``update_from`` for every skipped action
-    (``executor.py:248-255``), but it only copies variables that are marked
-    updated and owned by the action's part (``infos.py:353-378``).
-    """
-    if project_vars is None:
-        return False
-    for value in project_vars.root.values():
-        if isinstance(value, ProjectVarInfo):
-            if restores_project_vars(value, part_name):
-                return True
-        elif value.updated and value.part_name == part_name:
-            return True
-    return False
 
 
 class PrerequisiteSequencer(Sequencer):
@@ -115,29 +96,16 @@ class PrerequisiteSequencer(Sequencer):
                 edges.add(index)
         return frozenset(edges)
 
-    def _add_action(
+    def _record_action(
         self,
         part: Part,
         step: Step,
-        *,
-        action_type: ActionType = ActionType.RUN,
-        reason: str | None = None,
-        project_vars: ProjectVarInfo | None = None,
-        properties: ActionProperties | None = None,
+        action: Action,
     ) -> None:
-        super()._add_action(
-            part,
-            step,
-            action_type=action_type,
-            reason=reason,
-            project_vars=project_vars,
-            properties=properties,
-        )
-        action = self._actions[-1]
         fp = footprint(
             part.name,
             step.name,
-            action_type.name,
+            action.action_type.name,
             self._context,
             self._tier,
             has_project_vars=restores_project_vars(action.project_vars, part.name),
