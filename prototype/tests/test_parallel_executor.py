@@ -49,7 +49,9 @@ def test_any_policy_matches_serial(name: str, tmp_path: Path) -> None:
     assert problems == []
 
 
-@pytest.mark.parametrize("name", ["two-parts", "chain", "fan", "organized"])
+@pytest.mark.parametrize(
+    "name", ["two-parts", "chain", "fan", "organized", "partitions"]
+)
 def test_pool_three_is_deterministic(name: str, tmp_path: Path) -> None:
     """Two runs of the same plan and policy produce the same observation."""
     first, _ = parallel.run_scenario(name, tmp_path / "first", modes=("pool-3",))
@@ -57,7 +59,9 @@ def test_pool_three_is_deterministic(name: str, tmp_path: Path) -> None:
     assert first == second
 
 
-@pytest.mark.parametrize("name", ["two-parts", "chain", "fan", "organized"])
+@pytest.mark.parametrize(
+    "name", ["two-parts", "chain", "fan", "organized", "partitions"]
+)
 def test_pool_three_replans_to_same_action_set(name: str, tmp_path: Path) -> None:
     """A completed pool run must not change the actions selected next time."""
     problems = parallel.check_scenario(

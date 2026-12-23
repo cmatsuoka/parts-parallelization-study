@@ -5,11 +5,19 @@ from __future__ import annotations
 import random
 from concurrent.futures import Future
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 from craft_parts_prereqs import slot_executor
-from craft_parts_prereqs.slot_executor import OrderedEmitter, Outcome, Scheduler
+from craft_parts_prereqs.footprints import Footprint
+from craft_parts_prereqs.slot_executor import (
+    OrderedEmitter,
+    Outcome,
+    Scheduler,
+    SlotExecutor,
+)
+from craft_parts_prereqs.tracker import PrerequisiteTracker
 
 
 class ScriptedPool:
@@ -146,6 +154,112 @@ def test_scheduler_any_policy(pool) -> None:  # noqa: ANN001
     assert sorted(scripted.launched) == list(range(8))
     assert scripted.launched[:2] == [7, 6]
     assert all(outcome is not None and outcome.ok for outcome in outcomes)
+
+
+def _run_overlay_simulation(
+    prerequisites: list[frozenset[int]],
+    overlay: set[int],
+    slots: int,
+    monkeypatch,  # noqa: ANN001
+    completions: list[int] | None = None,
+) -> tuple[list[tuple[list[int], int]], int]:
+    """Run the scheduler and report overlay actions that ran at the same time.
+
+    :return: The clashes as ``(running overlay actions, launched action)`` and
+        the maximum number of actions running at once.
+    """
+    running: dict[int, Future[Outcome]] = {}
+    queue = list(completions or [])
+    clashes: list[tuple[list[int], int]] = []
+    peak = 0
+
+    def launch(index: int) -> Future[Outcome]:
+        nonlocal peak
+        busy = sorted(overlay & running.keys())
+        if index in overlay and busy:
+            clashes.append((busy, index))
+        future: Future[Outcome] = Future()
+        running[index] = future
+        peak = max(peak, len(running))
+        return future
+
+    def fake_wait(futures, return_when=None):  # noqa: ANN001, ANN201
+        index = None
+        while queue:
+            candidate = queue.pop(0)
+            if candidate in running:
+                index = candidate
+                break
+        if index is None:
+            index = next(iter(running))
+        future = running.pop(index)
+        future.set_result(Outcome(index, ok=True))
+        return {future}, set()
+
+    monkeypatch.setattr(slot_executor, "wait", fake_wait)
+    Scheduler(prerequisites, slots=slots).run(launch)
+    return clashes, peak
+
+
+def test_overlay_actions_are_serialized(monkeypatch) -> None:  # noqa: ANN001
+    """Overlay-touching actions never run together when prerequisites are kept."""
+    footprints = [
+        Footprint(reads=frozenset({"stage"}), writes=frozenset({"install:a"})),
+        Footprint(reads=frozenset({"stage"}), writes=frozenset({"overlay"})),
+        Footprint(reads=frozenset({"overlay"}), writes=frozenset({"install:b"})),
+        Footprint(reads=frozenset({"overlay"}), writes=frozenset({"overlay"})),
+        Footprint(reads=frozenset({"install:a"}), writes=frozenset({"stage"})),
+        Footprint(reads=frozenset({"overlay"}), writes=frozenset({"overlay"})),
+    ]
+    tracker = PrerequisiteTracker()
+    prerequisites = [tracker.add(fp) for fp in footprints]
+    overlay = {
+        index
+        for index, fp in enumerate(footprints)
+        if "overlay" in (fp.reads | fp.writes)
+    }
+
+    # Complete the first writer and its reader while the first overlay action
+    # is still running; a second overlay action would then be dispatchable.
+    clashes, peak = _run_overlay_simulation(
+        prerequisites, overlay, 2, monkeypatch, completions=[0, 2]
+    )
+
+    assert clashes == []
+    assert peak == 2  # non-overlay actions really did run together
+
+
+def test_overlay_serialization_negative_control(monkeypatch) -> None:  # noqa: ANN001
+    """Without the overlay edges, overlay actions do overlap: the check can fail."""
+    clashes, _ = _run_overlay_simulation(
+        [frozenset() for _ in range(6)], {1, 3, 5}, 2, monkeypatch, completions=[0, 2]
+    )
+
+    assert clashes
+
+
+def test_overlay_action_refused(tmp_path: Path) -> None:
+    """The real slot executor refuses overlay steps."""
+    action = SimpleNamespace(step=SimpleNamespace(name="OVERLAY"))
+    context = SimpleNamespace(_executor=None)
+    with pytest.raises(NotImplementedError):
+        SlotExecutor(context, [action], [frozenset()], slots=2, log_dir=tmp_path)
+
+
+def test_overlay_footprint_refused(tmp_path: Path) -> None:
+    """The real slot executor refuses actions whose footprint touches overlay."""
+    action = SimpleNamespace(step=SimpleNamespace(name="BUILD"))
+    footprint = Footprint(reads=frozenset(), writes=frozenset({"overlay"}))
+    context = SimpleNamespace(_executor=None)
+    with pytest.raises(NotImplementedError):
+        SlotExecutor(
+            context,
+            [action],
+            [frozenset()],
+            slots=2,
+            log_dir=tmp_path,
+            footprints=[footprint],
+        )
 
 
 def test_forward_prerequisite_rejected() -> None:

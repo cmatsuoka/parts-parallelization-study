@@ -107,6 +107,18 @@ SCENARIOS = {
             "b": {"usr/bin/b": "b"},
         },
     },
+    # More than one partition: stage and prime trees live per partition.
+    "partitions": {
+        "parts": {
+            "a": {
+                "plugin": "nil",
+                "organize": {"usr/bin/a": "mypart/usr/bin/a"},
+            },
+            "b": {"plugin": "nil"},
+        },
+        "files": {"a": {"usr/bin/a": "a"}, "b": {"usr/bin/b": "b"}},
+        "partitions": ["default", "mypart"],
+    },
     # A failing BUILD: drain policy and failure reporting.
     "fail-build": {
         "parts": {
@@ -158,13 +170,16 @@ class Observation:
     failure: tuple[int, str, str] | None = None
 
 
-def make_manager(base: Path, spec: dict) -> LifecycleManager:
+def make_manager(
+    base: Path, spec: dict, partitions: list[str] | None = None
+) -> LifecycleManager:
     """Create a lifecycle manager rooted at ``base``."""
     return LifecycleManager(
         spec,
         application_name="parallel",
         cache_dir=str(base / "cache"),
         work_dir=str(base / "work"),
+        partitions=partitions,
     )
 
 
@@ -180,11 +195,11 @@ def write_fixtures(lcm: LifecycleManager, files: dict[str, dict[str, str]]) -> N
 
 
 def plan_once(
-    base: Path, spec: dict
+    base: Path, spec: dict, partitions: list[str] | None = None
 ) -> tuple[list, list[frozenset[int]], list]:
     """Plan once; every mode executes this same saved plan (assumption A6)."""
     Features.reset()
-    lcm = make_manager(base, spec)
+    lcm = make_manager(base, spec, partitions)
     sequencer = attach(lcm, Tier.COARSE)
     actions = lcm.plan(Step.PRIME)
     return actions, sequencer.prerequisites, sequencer.footprints
@@ -195,10 +210,12 @@ def action_key(action) -> tuple[str, str, str]:  # noqa: ANN001
     return (action.part_name, action.step.name, action.action_type.name)
 
 
-def replan_keys(base: Path, spec: dict) -> set[tuple[str, str, str]]:
+def replan_keys(
+    base: Path, spec: dict, partitions: list[str] | None = None
+) -> set[tuple[str, str, str]]:
     """Plan a fresh manager over an executed work tree."""
     Features.reset()
-    lcm = make_manager(base, spec)
+    lcm = make_manager(base, spec, partitions)
     attach(lcm, Tier.COARSE)
     return {action_key(action) for action in lcm.plan(Step.PRIME)}
 
@@ -336,6 +353,10 @@ def observe(record: RunRecord) -> Observation:
         "stage": tree_signature(work_dir / "stage"),
         "prime": tree_signature(work_dir / "prime"),
     }
+    # Non-default partitions have their own stage and prime trees.
+    for tree in sorted((work_dir / "partitions").glob("*/*")):
+        if tree.name in ("stage", "prime") and tree.is_dir():
+            trees[f"{tree.name}:{tree.parent.name}"] = tree_signature(tree)
     for part in record.part_names:
         trees[f"install:{part}"] = tree_signature(work_dir / "parts" / part / "install")
     failure = None
@@ -470,8 +491,11 @@ def run_scenario(  # noqa: PLR0913
     """
     scenario = SCENARIOS[name]
     spec = _spec(scenario["parts"])
+    partitions = scenario.get("partitions")
     base.mkdir(parents=True, exist_ok=True)
-    actions, prerequisites, footprints = plan_once(base / "template", spec)
+    actions, prerequisites, footprints = plan_once(
+        base / "template", spec, partitions
+    )
     if verbose:
         print(f"{name}: {len(actions)} actions")
 
@@ -480,7 +504,7 @@ def run_scenario(  # noqa: PLR0913
     records: dict[str, RunRecord] = {}
     for mode in executed:
         run_dir = base / mode
-        lcm = make_manager(run_dir, spec)
+        lcm = make_manager(run_dir, spec, partitions)
         write_fixtures(lcm, scenario.get("files", {}))
         capture = run_dir / "logs"
         slots_for_mode = _mode_slots(mode, slots)
@@ -534,11 +558,12 @@ def check_scenario(  # noqa: PLR0913
         policy=policy,
         action_keys=records["serial"].action_keys,
     )
-    spec = _spec(SCENARIOS[name]["parts"])
-    expected_replan = replan_keys(base / "serial", spec)
+    scenario = SCENARIOS[name]
+    spec = _spec(scenario["parts"])
+    expected_replan = replan_keys(base / "serial", spec, scenario.get("partitions"))
     for mode, record in records.items():
         if record.failure is None:
-            actual_keys = replan_keys(base / mode, spec)
+            actual_keys = replan_keys(base / mode, spec, scenario.get("partitions"))
             if actual_keys != expected_replan:
                 problems.append(f"{mode}: re-plan action set differs")
     required = REQUIRED_CONCURRENCY.get(name, 0)

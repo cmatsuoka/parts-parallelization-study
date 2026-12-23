@@ -264,9 +264,13 @@ Parallelism doesn't make this worse, as long as the footprints hold.
   tree entries, and the state files of actions before the failing one. Tree or
   state entries left by actions after the failure are ignored, so partial writes
   after the failure are not checked.
-- **M2, coverage.** Not exercised: organize-to-overlay (needs partitions too), overlay
-  plans with prior state and `REAPPLY`, partitions, build slices, stage packages, and
-  plugins other than nil and dump. All scenarios have at most 6 parts. *Current scope:*
+- **M2, coverage.** Not exercised in the model: organize-to-overlay, overlay
+  plans with prior state and `REAPPLY`, partitions, build slices, stage
+  packages, and plugins other than nil and dump. The prototype now runs a
+  multi-partition differential scenario and simulates overlay serialization at
+  the scheduler level (with a negative control); real overlay execution through
+  the pool still needs overlay actions to run where the in-memory overlay state
+  is consistent. All scenarios have at most 6 parts. *Current scope:*
   overlays are deferred — both cases will have to be covered later because applications
   differ — and partitions are assumed always enabled, so a single execution flow is
   modelled; the coarse `stage`/`prime` resource is the union over the per-partition

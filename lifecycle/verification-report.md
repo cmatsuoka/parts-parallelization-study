@@ -253,13 +253,23 @@ output sequence, and the failure record.
 | chain | yes | yes | 3 | n/a |
 | fan | yes | yes | 3 | n/a |
 | organized | yes | yes | 2 | n/a |
+| partitions | yes | yes | 2 | n/a |
 | fail-build | yes | yes | 3 | yes (action 7, `ScriptletRunError`) |
 
 The `any` dispatch policy (highest ready index instead of lowest) also agrees in
-all five scenarios. Repeated `pool-3` runs of every successful scenario give
+every scenario. Repeated `pool-3` runs of every successful scenario give
 identical observations, and a fresh plan over the completed work tree selects
 the same action set as one over the serial work tree (S1 at the executor
-level). The full prototype suite is 76 tests.
+level). The full prototype suite is 83 tests.
+
+Overlay is covered by simulation rather than execution. A scheduler-level
+simulation feeds synthetic overlay footprints through the real prerequisite
+tracker and checks that overlay-touching actions never run at the same time; a
+negative control without those edges shows the check can fail. The real slot
+executor still refuses overlay work, because the overlay manager keeps mount
+and layer state in the parent process, so organize-to-overlay is not executed
+through the pool yet. Overlay mounts do work inside a user namespace on this
+host (`unshare -r -m`), which is the path to running it later.
 
 The footprint audit (`verify/audit.py`, now with `--pool N`) was also run
 through the slot executor. It traces every file-system call of the real
