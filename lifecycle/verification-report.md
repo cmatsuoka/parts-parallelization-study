@@ -261,6 +261,23 @@ identical observations, and a fresh plan over the completed work tree selects
 the same action set as one over the serial work tree (S1 at the executor
 level). The full prototype suite is 76 tests.
 
+The footprint audit (`verify/audit.py`, now with `--pool N`) was also run
+through the slot executor. It traces every file-system call of the real
+actions with `strace` and checks that the declared footprints cover them;
+markers are tracked per process, so concurrent actions keep their own
+attribution:
+
+| Scenario | serial | pool-3 | max concurrent (pool-3) |
+|---|---|---|---|
+| dump-chain | 0 violations | 0 violations | 3 (one run skipped: touches overlay) |
+| filters-organize | 0 violations | 0 violations | 2 |
+| violator | 1 (expected) | 1 (expected) | 2 |
+
+The violator deliberately reads another part's install directory without
+declaring a dependency; both modes must flag it. The skipped dump-chain run is
+the one whose `RERUN` cleaning touches the overlay resource, which the
+prototype executor refuses by design; the serial run still covers it.
+
 Commands:
 
 ```bash
@@ -269,22 +286,59 @@ export CRAFT_PARTS=/home/claudio/starcraft/craft-parts
 "$CRAFT_PARTS/.venv/bin/python" verify/parallel.py -v --modes serial,pool-1,pool-3
 "$CRAFT_PARTS/.venv/bin/python" verify/parallel.py -v --policy any --modes pool-1,pool-3
 "$CRAFT_PARTS/.venv/bin/python" -m pytest -q
+
+cd verify
+"$CRAFT_PARTS/.venv/bin/python" audit.py -v
+"$CRAFT_PARTS/.venv/bin/python" audit.py -v --pool 3
 ```
 
 **What it establishes:** for these scenarios, a three-slot process-pool
 execution of the saved plan gives the same observation as the serial loop while
 really running 2-3 actions at once: the trees, state files, output order, and
-failure record agree. A different allowed schedule (`any`) agrees too.
+failure record agree. A different allowed schedule (`any`) agrees too. In both
+modes, every traced file access of the audited projects is covered by the
+declared footprints, apart from the deliberate violator.
 
 **What it does not establish:**
 
-- only the nil plugin, with no overlay, stage or build packages, partitions, or
-  callbacks; other plugins and real-world scriptlets are unchecked;
+- only the nil and dump plugins, with no overlay, stage or build packages,
+  partitions, or callbacks; other plugins and real-world scriptlets are
+  unchecked (the overlay-touching run is skipped in pool mode);
 - the failure comparison is prefix-only: entries left by actions after the
   failure are ignored, and interruption (`SIGKILL`) is not modelled (M1);
 - slot isolation is shown by agreement on these scenarios, not proved, and
   shared caches (A3) and callbacks (A4) are outside it;
+- the audit checks that accesses are covered by footprints, not that
+  concurrent accesses are ordered; ordering is what the model checks;
 - nothing about speedup: this is a correctness check, not a benchmark.
+
+### Where we are, in plain terms
+
+Today's craft-parts runs lifecycle actions one at a time. The goal is to let
+independent actions run at the same time without changing what a build
+produces.
+
+What we have so far:
+
+- A mathematical model of the parallel executor shows that any schedule that
+  respects the dependencies ends in the same state as running one action at a
+  time. The argument is machine-checked on small plans, and the key invariant
+  has been machine-checked for one plan.
+- A separate model of today's lifecycle has been checked against the real
+  planner.
+- A working prototype executes real projects both ways - one action at a
+  time, and with three processes - and the results are identical: the same
+  files, internal state, output, and error when a build fails. The parallel
+  runs really did 2-3 things at once.
+- A tracing check watched every file access of those builds in both modes and
+  found nothing the declared design did not cover, except the deliberately
+  broken test project, which it is supposed to catch.
+
+What is still missing: a full formal proof of the general argument, a formal
+link between the planner model and the executor model, coverage of the rest
+of craft-parts (overlay, packages, partitions, other plugins), and turning the
+prototype into production code. So the honest summary is "no difference
+observed in the cases tested so far", not "proved impossible to differ".
 
 ## 8. Next steps
 
@@ -299,3 +353,6 @@ failure record agree. A different allowed schedule (`any`) agrees too.
    checked at the tree level for parallel runs.
 5. **Extend the runtime evidence**: the audit in CI over the integration suite,
    cache-dir mappings for A3, and `replan.py` to overlay plans and layer hashes.
+6. **Validate real execution traces against the model** and add randomized
+   scenario generation to the differential harness, so conformance drift is
+   caught beyond the fixed scenarios (A2, M4).

@@ -8,13 +8,18 @@ footprint (``craft_parts_prereqs.footprints``) doesn't cover.
 
 The driver executes the plan one action at a time and, before each action,
 probes a marker path (``/__cp_action__/<n>``).  The probe appears in the trace
-as a failed ``newfstatat``/``stat`` and splits the trace into per-action
-segments.  Relative paths are resolved by tracking each process's working
-directory through ``chdir``/``fchdir`` and ``clone``/``fork``.
+as a failed ``newfstatat``/``stat`` and splits each process's trace into
+per-action segments.  Relative paths are resolved by tracking each process's
+working directory through ``chdir``/``fchdir`` and ``clone``/``fork``.
+
+With ``--pool N`` the plan runs through the slot executor with ``N`` worker
+processes instead of the serial loop.  Markers are probed by the workers and
+segments are tracked per process, so concurrent actions keep their own
+attribution.
 
 Usage::
 
-    python3 audit.py [-v] [--keep]
+    python3 audit.py [-v] [--keep] [--pool N]
 
 Needs ``strace``.  Package installation is replaced by craft-parts' own
 ``DummyRepository``, so only projects without build or stage packages run.
@@ -30,6 +35,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import types
 from collections import defaultdict
 from pathlib import Path
 
@@ -96,6 +102,96 @@ SCENARIOS = [
 # --------------------------------------------------------------------------
 
 
+class _MarkerExecutor:
+    """Mark each action in the trace and save its footprint record.
+
+    The wrapper is inherited by the forked workers.  Each action probes a
+    unique marker path, so the trace attributes that worker's calls to the
+    action, and writes the action's record for the parent to collect.
+    """
+
+    def __init__(self, executor, meta, records_dir) -> None:  # noqa: ANN001
+        self._executor = executor
+        self._meta = meta
+        self._records_dir = records_dir
+
+    def execute(self, action) -> None:  # noqa: ANN001
+        number, record = self._meta[id(action)]
+        Path(f"{MARK}{number}").exists()
+        (self._records_dir / f"{number}.json").write_text(json.dumps(record))
+        self._executor.execute(action)
+
+
+def _record(number: int, action, fp) -> dict:  # noqa: ANN001
+    return {
+        "n": number,
+        "part": action.part_name,
+        "step": action.step.name,
+        "type": action.action_type.name,
+        "reads": sorted(fp.reads),
+        "writes": sorted(fp.writes),
+    }
+
+
+def _run_pool(
+    lcm,  # noqa: ANN001
+    plan: list,
+    seq,  # noqa: ANN001
+    pool: int,
+    counter: int,
+    records_dir: Path,
+) -> tuple[str, int]:
+    """Execute one planned run through the slot executor.
+
+    Returns a summary line and the next marker counter.
+    """
+    from craft_parts_prereqs.slot_executor import SlotExecutor  # noqa: PLC0415
+
+    if any(
+        action.step.name == "OVERLAY" or "overlay" in (fp.reads | fp.writes)
+        for action, fp in zip(plan, seq.footprints)
+    ):
+        # The slot executor refuses overlay work; the serial run still covers
+        # it.  RERUN cleaning is what usually reaches overlay.
+        return "skipped: touches overlay", counter + len(plan)
+    meta = {}
+    for offset, (action, fp) in enumerate(zip(plan, seq.footprints)):
+        number = counter + offset + 1
+        meta[id(action)] = (number, _record(number, action, fp))
+    with lcm.action_executor() as ex:
+        context = types.SimpleNamespace(
+            _executor=_MarkerExecutor(ex._executor, meta, records_dir)  # noqa: SLF001
+        )
+        result = SlotExecutor(
+            context,
+            plan,
+            seq.prerequisites,
+            slots=pool,
+            log_dir=records_dir.parent / f"logs-{counter}",
+            footprints=seq.footprints,
+        ).run()
+    return f"max concurrent {result.max_concurrent}", counter + len(plan)
+
+
+def _run_serial(
+    lcm,  # noqa: ANN001
+    plan: list,
+    footprints: list,
+    counter: int,
+    records: list,
+) -> int:
+    """Execute one planned run serially; return the next marker counter."""
+    with lcm.action_executor() as ex:
+        for action, fp in zip(plan, footprints):
+            counter += 1
+            os.path.exists(f"{MARK}{counter}")
+            records.append(_record(counter, action, fp))
+            ex.execute(action)
+        counter += 1
+        os.path.exists(f"{MARK}{counter}")  # epilogue boundary
+    return counter
+
+
 def drive(config_path: str) -> None:
     config = json.loads(Path(config_path).read_text())
     for path in (CRAFT_PARTS, str(PREREQS)):
@@ -109,8 +205,12 @@ def drive(config_path: str) -> None:
     from craft_parts_prereqs import attach  # noqa: PLC0415
 
     work = Path(config["work"])
+    pool = config.get("pool", 0)
+    records_dir = work / "records"
+    records_dir.mkdir(exist_ok=True)
     counter = 0
     records = []
+    concurrent = []
     for run in config["runs"]:
         if "touch" in run:
             target = work / "sources" / run["touch"]
@@ -123,24 +223,29 @@ def drive(config_path: str) -> None:
         )
         seq = attach(lcm)
         plan = lcm.plan(Step[run["target"]])
-        with lcm.action_executor() as ex:
-            for action, fp in zip(plan, seq.footprints):
-                counter += 1
-                os.path.exists(f"{MARK}{counter}")
-                records.append(
-                    {
-                        "n": counter,
-                        "part": action.part_name,
-                        "step": action.step.name,
-                        "type": action.action_type.name,
-                        "reads": sorted(fp.reads),
-                        "writes": sorted(fp.writes),
-                    }
-                )
-                ex.execute(action)
-            counter += 1
-            os.path.exists(f"{MARK}{counter}")  # epilogue boundary
-    Path(config["records"]).write_text(json.dumps(records))
+        if pool:
+            summary, counter = _run_pool(
+                lcm, plan, seq, pool, counter, records_dir
+            )
+            concurrent.append(summary)
+            continue
+        counter = _run_serial(lcm, plan, seq.footprints, counter, records)
+    _finish(Path(config["records"]), records_dir, records, concurrent)
+
+
+def _finish(
+    records_path: Path,
+    records_dir: Path,
+    records: list,
+    concurrent: list,
+) -> None:
+    """Collect the worker records and write the driver results."""
+    records.extend(
+        json.loads(path.read_text()) for path in sorted(records_dir.glob("*.json"))
+    )
+    records_path.write_text(json.dumps(records))
+    if concurrent:
+        (records_path.parent / "concurrency.json").write_text(json.dumps(concurrent))
 
 
 # --------------------------------------------------------------------------
@@ -148,6 +253,10 @@ def drive(config_path: str) -> None:
 # --------------------------------------------------------------------------
 
 LINE_RE = re.compile(r"^(\d+)\s+(\w+)\((.*)\)\s+=\s+(-?\d+|\?)")
+# `clone(...) = 123` and the resumed form `<... vfork resumed>) = 123`.
+CLONE_RE = re.compile(
+    r"^(\d+)\s+(?:<\.\.\. )?(clone3?|fork|vfork)(?: resumed>\)|\(.*\))\s+=\s+(-?\d+)"
+)
 STR_RE = re.compile(r'"((?:[^"\\]|\\.)*)"')
 WRITE_CALLS = {
     "mkdir", "mkdirat", "unlink", "unlinkat", "rmdir", "rename", "renameat",
@@ -166,25 +275,71 @@ def _resolve(path: str, cwd: str) -> str:
     return os.path.normpath(path if path.startswith("/") else os.path.join(cwd, path))
 
 
+UNFINISHED_RE = re.compile(r"^(\d+)\s+(\w+)\((.*)<unfinished \.\.\.>$")
+RESUMED_RE = re.compile(r"^(\d+)\s+<\.\.\. (\w+) resumed>(.*)$")
+
+
+def _logical_lines(lines: list[str]) -> list[str]:
+    """Join strace's `<unfinished ...>` / `<... resumed>` pairs per process."""
+    pending: dict[str, tuple[str, str]] = {}
+    logical: list[str] = []
+    for raw in lines:
+        m = UNFINISHED_RE.match(raw)
+        if m:
+            pid, call, args = m.groups()
+            pending[pid] = (call, args)
+            continue
+        m = RESUMED_RE.match(raw)
+        if m:
+            pid, call, rest = m.groups()
+            started = pending.pop(pid, None)
+            if started is None or started[0] != call:
+                continue  # the beginning was not traced
+            logical.append(f"{pid} {call}({started[1]}{rest}")
+            continue
+        logical.append(raw)
+    return logical
+
+
+def _inherited(table, pid, parent, default):  # noqa: ANN001, ANN202
+    """Look up a process attribute, following fork parents until known."""
+    while pid not in table and pid in parent:
+        pid = parent[pid]
+    return table.get(pid, default)
+
+
 def parse_trace(trace: Path, start_cwd: str) -> dict[int, list[tuple[str, str, str]]]:
     """Return {action number: [(kind, path, syscall)]} with kind read/write."""
-    cwd: dict[str, str] = defaultdict(lambda: start_cwd)
-    segment = 0
+    lines = _logical_lines(trace.read_text(errors="replace").splitlines())
+    # The parent of each process.  strace can print a child's first calls
+    # before the parent's clone line, so collect parentage in a first pass.
+    parent: dict[str, str] = {}
+    for raw in lines:
+        m = CLONE_RE.match(raw)
+        if m:
+            pid, _, ret = m.groups()
+            if ret not in ("?", "-1"):
+                parent[ret] = pid
+
+    cwd: dict[str, str] = {}
+    segment: dict[str, int] = {}
+
     out: dict[int, list] = defaultdict(list)
-    for raw in trace.read_text(errors="replace").splitlines():
+    for raw in lines:
         m = LINE_RE.match(raw)
         if not m:
             continue
         pid, call, args, ret = m.groups()
         strings = STR_RE.findall(args)
         if call in ("clone", "clone3", "fork", "vfork") and ret not in ("?", "-1"):
-            cwd[ret] = cwd[pid]
+            cwd[ret] = _inherited(cwd, pid, parent, start_cwd)
+            segment[ret] = _inherited(segment, pid, parent, 0)
             continue
         if strings and strings[0].startswith(MARK):
-            segment = int(strings[0][len(MARK):])
+            segment[pid] = int(strings[0][len(MARK):])
             continue
         if call == "chdir" and ret == "0" and strings:
-            cwd[pid] = _resolve(strings[0], cwd[pid])
+            cwd[pid] = _resolve(strings[0], _inherited(cwd, pid, parent, start_cwd))
             continue
         if call == "fchdir" and ret == "0":
             fd_path = re.search(r"<([^>]*)>", args)
@@ -195,12 +350,13 @@ def parse_trace(trace: Path, start_cwd: str) -> dict[int, list[tuple[str, str, s
             continue
         # Directory fds are printed as N</path> with strace -y.
         dirfd = re.match(r"(\d+)<([^>]*)>", args)
-        base = dirfd.group(2) if dirfd else cwd[pid]
+        base = dirfd.group(2) if dirfd else _inherited(cwd, pid, parent, start_cwd)
         paths = [_resolve(s, base) for s in strings if s]
+        seg = _inherited(segment, pid, parent, 0)
         if call in TWO_PATH and len(paths) >= 2 and ret != "-1":
             first_kind = "write" if call.startswith("rename") else "read"
-            out[segment].append((first_kind, paths[0], call))
-            out[segment].append(("write", paths[-1], call))
+            out[seg].append((first_kind, paths[0], call))
+            out[seg].append(("write", paths[-1], call))
             continue
         kind = "read"
         if ret == "-1":
@@ -211,7 +367,7 @@ def parse_trace(trace: Path, start_cwd: str) -> dict[int, list[tuple[str, str, s
         ):
             kind = "write"
         for path in paths[:1]:
-            out[segment].append((kind, path, call))
+            out[seg].append((kind, path, call))
     return out
 
 
@@ -259,7 +415,7 @@ def resource_of(path: str, work: Path) -> tuple[str, str | None] | None:
     return (f"other:{rel[0]}", None)
 
 
-def audit(scn: dict, keep: bool, verbose: bool) -> tuple[bool, list[str]]:
+def audit(scn: dict, keep: bool, verbose: bool, pool: int = 0) -> tuple[bool, list[str]]:
     work = Path(tempfile.mkdtemp(dir=WORK_ROOT, prefix=f"audit-{scn['name']}-"))
     for part, files in scn.get("sources", {}).items():
         for rel, content in files.items():
@@ -277,6 +433,7 @@ def audit(scn: dict, keep: bool, verbose: bool) -> tuple[bool, list[str]]:
         "work": str(work),
         "runs": scn["runs"],
         "records": str(work / "records.json"),
+        "pool": pool,
     }
     (work / "config.json").write_text(json.dumps(config))
     trace = work / "trace.log"
@@ -293,6 +450,9 @@ def audit(scn: dict, keep: bool, verbose: bool) -> tuple[bool, list[str]]:
     )
     if result.returncode != 0:
         return False, [f"driver failed:\n{result.stdout}\n{result.stderr}"]
+    if pool and verbose:
+        concurrent = json.loads((work / "concurrency.json").read_text())
+        print(f"   pool {pool}: {'; '.join(concurrent)}")
 
     records = {r["n"]: r for r in json.loads((work / "records.json").read_text())}
     segments = parse_trace(trace, str(work))
@@ -338,6 +498,12 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--drive", help=argparse.SUPPRESS)
     parser.add_argument("--keep", action="store_true", help="keep work dirs")
+    parser.add_argument(
+        "--pool",
+        type=int,
+        default=0,
+        help="run actions through the slot executor with N slots",
+    )
     parser.add_argument("-v", "--verbose", action="store_true")
     args = parser.parse_args()
     if args.drive:
@@ -346,7 +512,7 @@ def main() -> int:
 
     ok = True
     for scn in SCENARIOS:
-        ran, findings = audit(scn, args.keep, args.verbose)
+        ran, findings = audit(scn, args.keep, args.verbose, args.pool)
         expected = scn.get("expect_violations", False)
         good = ran and (bool(findings) == expected)
         ok &= good

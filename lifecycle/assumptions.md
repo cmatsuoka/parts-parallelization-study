@@ -309,3 +309,5 @@ Parallelism doesn't make this worse, as long as the footprints hold.
    `N > 1`, and integrate the prototype into craft-parts (A2, M5).
 5. Extend `replan.py` to overlay plans and layer hashes (S1).
 6. Model partial writes on failure in `SlotCore` (M1).
+7. Record real executor traces and validate them as behaviors of `SlotCore`, and
+   generate randomized scenarios for the differential harness (A2, M4).
