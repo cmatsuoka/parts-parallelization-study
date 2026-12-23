@@ -39,7 +39,7 @@ dispatches any action whose prerequisites have completed
 | [model/](model/README.md) | `LifecycleMini`, `CurrentLifecycle`, `SlotCore`, `SlotExecutor`, and the two conformance harnesses. |
 | [model/apalache/](model/apalache/) | The Apalache inductive-invariant check of §5 and the TLC cross-check of its transcription. |
 | [../validation/dsl/](../validation/dsl/README.md) | The lifecycle DSL: design, validation strategy, implementation plan. |
-| `../prototype/` | The `PrerequisiteSequencer` prototype, the footprint table, the unit tests, and the audit and replan scripts. |
+| `../prototype/` | The `PrerequisiteSequencer` prototype, the footprint table, the slot executor prototype, the unit and integration tests, and the audit, replan and parallel differential harnesses. |
 
 ## 3. Checks re-run on 2026-12-22
 
@@ -230,15 +230,66 @@ is reproduced exactly at `N = 1`. The obstacles are known and bounded:
 - The remaining risk is the model-to-reality gap, not the algorithm: slot
   isolation (A2), apt and shared caches (A3), callbacks (A4), determinism (A5),
   partial writes on failure (M1), coverage (M2), the general theorem (M3), the
-  planner/executor model join (M4), the missing executor (M5), and enforcement
-  of the opt-in tiers (M6).
+  planner/executor model join (M4), the executor prototype not yet integrated
+  into craft-parts (M5), and enforcement of the opt-in tiers (M6).
 
-## 7. Next steps
+## 7. Slot executor prototype
 
-1. **Build the slot executor prototype** (a process pool, since `os.chdir` and
-   process-global state rule out threads) with the drain policy and ordered
-   output, then run the `N = 1` vs `N > 1` differential tests on real projects.
-   This is the step that turns a model result into an implementation result
+The process-pool slot executor of [executor-plan.md](executor-plan.md) is
+implemented in `../prototype/`: `craft_parts_prereqs/slot_executor.py`
+(scheduler, ordered emitter, forked worker) and `verify/parallel.py` (the
+differential harness). Each slot is a forked OS process, so the executor and
+its in-memory state are not shared between slots; only the plan index is
+dispatched, and only the outcome is returned.
+
+Each scenario is planned once, then the same saved plan is executed serially,
+with one slot, and with three slots. The harness compares the `stage`, `prime`
+and per-part `install` trees (content hash and mode), the step state files, the
+output sequence, and the failure record.
+
+| Scenario | serial == pool-1 | serial == pool-3 | max concurrent (pool-3) | failure match |
+|---|---|---|---|---|
+| two-parts | yes | yes | 2 | n/a |
+| chain | yes | yes | 3 | n/a |
+| fan | yes | yes | 3 | n/a |
+| organized | yes | yes | 2 | n/a |
+| fail-build | yes | yes | 3 | yes (action 7, `ScriptletRunError`) |
+
+The `any` dispatch policy (highest ready index instead of lowest) also agrees in
+all five scenarios. Repeated `pool-3` runs of every successful scenario give
+identical observations, and a fresh plan over the completed work tree selects
+the same action set as one over the serial work tree (S1 at the executor
+level). The full prototype suite is 76 tests.
+
+Commands:
+
+```bash
+cd prototype
+export CRAFT_PARTS=/home/claudio/starcraft/craft-parts
+"$CRAFT_PARTS/.venv/bin/python" verify/parallel.py -v --modes serial,pool-1,pool-3
+"$CRAFT_PARTS/.venv/bin/python" verify/parallel.py -v --policy any --modes pool-1,pool-3
+"$CRAFT_PARTS/.venv/bin/python" -m pytest -q
+```
+
+**What it establishes:** for these scenarios, a three-slot process-pool
+execution of the saved plan gives the same observation as the serial loop while
+really running 2-3 actions at once: the trees, state files, output order, and
+failure record agree. A different allowed schedule (`any`) agrees too.
+
+**What it does not establish:**
+
+- only the nil plugin, with no overlay, stage or build packages, partitions, or
+  callbacks; other plugins and real-world scriptlets are unchecked;
+- the failure comparison is prefix-only: entries left by actions after the
+  failure are ignored, and interruption (`SIGKILL`) is not modelled (M1);
+- slot isolation is shown by agreement on these scenarios, not proved, and
+  shared caches (A3) and callbacks (A4) are outside it;
+- nothing about speedup: this is a correctness check, not a benchmark.
+
+## 8. Next steps
+
+1. **Integrate the slot executor prototype** into craft-parts and extend the
+   `N = 1` vs `N > 1` differential tests beyond the nil-plugin scenarios
    (A2, M1, M5).
 2. **Carry `AJ` to TLAPS** for the general theorem over `SlotCore`, and extend
    the Apalache instances (overlay, failures, more plans) in the meantime.

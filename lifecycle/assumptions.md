@@ -22,17 +22,17 @@ on 2026-12-22 with identical results ([verification-report.md](verification-repo
 | # | Item | Status | Where |
 |---|---|---|---|
 | A1 | The footprints cover what each action touches | **Partly verified**; the audit found and fixed two errors | [§3](#3-a1-the-footprint-audit) |
-| A2 | Slots are isolated (no shared process-wide state) | Assumed | [§5](#5-assumptions-not-yet-checked) |
-| A3 | Shared caches are footprinted or safe | Assumed; known to be unsafe | [§5](#5-assumptions-not-yet-checked) |
-| A4 | Application callbacks have known footprints | Assumed | [§5](#5-assumptions-not-yet-checked) |
-| A5 | An action is deterministic given its inputs | Assumed (the serial implementation assumes it too) | [§5](#5-assumptions-not-yet-checked) |
+| A2 | Slots are isolated (no shared process-wide state) | **Partly verified**: the process-pool prototype agrees for the nil scenarios | [§5](#5-assumptions-not-yet-fully-checked) |
+| A3 | Shared caches are footprinted or safe | Assumed; known to be unsafe | [§5](#5-assumptions-not-yet-fully-checked) |
+| A4 | Application callbacks have known footprints | Assumed | [§5](#5-assumptions-not-yet-fully-checked) |
+| A5 | An action is deterministic given its inputs | Assumed (the serial implementation assumes it too) | [§5](#5-assumptions-not-yet-fully-checked) |
 | A6 | Results are compared on the same plan object | Design rule | [parallelization.md §8.5](parallelization.md#85-assumptions-the-correctness-argument-rests-on) |
 | S1 | A parallel run leaves state that the next plan reads the same way | **Verified** for the tested scenarios | [§4](#4-s1-state-file-ordering-and-the-next-plan) |
-| M1 | Failed actions leave partial writes | Open; not modelled | [§6](#6-open-problems-in-the-model) |
+| M1 | Failed actions leave partial writes | Open; not modelled; the prototype compares only the serial prefix | [§6](#6-open-problems-in-the-model) |
 | M2 | Coverage: organize-to-overlay, overlay with prior state, `REAPPLY`, partitions, build slices | Open | [§6](#6-open-problems-in-the-model) |
 | M3 | The general theorem is only sketched; an inductive invariant is Apalache-checked for one plan | Partly done | [§6](#6-open-problems-in-the-model) |
 | M4 | The planner model and the executor model aren't joined | Open | [§6](#6-open-problems-in-the-model) |
-| M5 | No slot executor exists; speedups use assumed weights | Open | [§6](#6-open-problems-in-the-model) |
+| M5 | No slot executor in craft-parts; speedups use assumed weights | Prototype exists; not integrated | [§6](#6-open-problems-in-the-model) |
 | M6 | The opt-in tiers rely on an enforcement mechanism that doesn't exist | Open | [§6](#6-open-problems-in-the-model) |
 
 ---
@@ -190,7 +190,7 @@ python3 prototype/verify/replan.py [-v] [--orders N]
 
 ---
 
-## 5. Assumptions not yet checked
+## 5. Assumptions not yet fully checked
 
 ### A2: slot isolation
 
@@ -204,6 +204,16 @@ answer; see
 [parallelization.md §8.5.1](parallelization.md#851-slot-isolation-and-inter-process-communication).
 **Plan:** slots as processes. Check by running the conformance and audit
 scenarios with a process-pool executor and comparing results.
+
+**Status: partly verified.** The process-pool slot executor prototype
+(`prototype/craft_parts_prereqs/slot_executor.py`) runs each slot as a separate
+forked OS process. On five scenarios (nil plugin; no overlay, stage or build
+packages, partitions, or callbacks), executing the same saved plan with one and
+three slots gives the same observation as the serial loop: stage/prime/install
+trees, step state files, output sequence, and failure record. Three slots
+really run 2–3 actions at once, and the `any` policy agrees. Scope and results:
+[verification-report.md §7](verification-report.md#7-slot-executor-prototype).
+Shared caches (A3), callbacks (A4), and the other unchecked areas remain.
 
 ### A3: shared caches and apt
 
@@ -249,7 +259,11 @@ Parallelism doesn't make this worse, as long as the footprints hold.
 - **M1, partial writes on failure.** In `SlotCore`, a failed action writes nothing.
   In reality, a failed `STAGE` can leave a partly migrated tree. `SameFailure` checks
   the reported error and what completed before it, not the state left on disk.
-  Interrupting the process (SIGKILL) isn't modelled.
+  Interrupting the process (SIGKILL) isn't modelled. The prototype's failure
+  scenario compares only the serial prefix: the failure record, the serial run's
+  tree entries, and the state files of actions before the failing one. Tree or
+  state entries left by actions after the failure are ignored, so partial writes
+  after the failure are not checked.
 - **M2, coverage.** Not exercised: organize-to-overlay (needs partitions too), overlay
   plans with prior state and `REAPPLY`, partitions, build slices, stage packages, and
   plugins other than nil and dump. All scenarios have at most 6 parts. *Current scope:*
@@ -271,8 +285,10 @@ Parallelism doesn't make this worse, as long as the footprints hold.
 - **M4, two models.** `CurrentLifecycle.tla` models the planner and tree contents;
   `SlotCore.tla` models the executor over abstract resources. They aren't joined, so the
   tree-level meaning of "same result" isn't checked for parallel runs.
-- **M5, no executor.** The slot executor, the drain policy and output ordered by plan
-  exist only in the model. The speedup figures use assumed step weights.
+- **M5, executor.** A process-pool slot executor prototype now exists
+  (`prototype/`), with the drain policy and output ordered by plan, and it agrees
+  with the serial loop on the nil-plugin scenarios. It is not integrated into
+  craft-parts, and the speedup figures still use assumed step weights.
 - **M6, opt-in tiers.** `strict-deps` and `per-part-prime` are sound only if a build
   *cannot* see undeclared stage trees. The private stage view that would enforce this
   isn't implemented, and the two-phase edges of
@@ -289,7 +305,7 @@ Parallelism doesn't make this worse, as long as the footprints hold.
    ([parallelization.md §8.7.2](parallelization.md#872-the-general-theorem)),
    and extend the Apalache instances (overlay, failures, more plans) meanwhile.
 3. Run the audit over the craft-parts integration suite in CI (A1 at scale).
-4. Prototype the process-pool executor and run the audit and conformance scenarios
-   with `N > 1` (A2, M5).
+4. Run the audit and conformance scenarios with the slot executor prototype at
+   `N > 1`, and integrate the prototype into craft-parts (A2, M5).
 5. Extend `replan.py` to overlay plans and layer hashes (S1).
 6. Model partial writes on failure in `SlotCore` (M1).

@@ -21,7 +21,7 @@ disagreement should be reported rather than papered over.
 | 3. Multiple slots | **Done** (2026-12-22) — `serial == pool-1 == pool-3` on all 5 scenarios, with 2–3 actions really running at once; the `any` policy also agrees |
 | 4/5. Failure drain, determinism, record | **Done** (2026-12-22) — failure records and serial-prefix observations are checked across pool modes; all successful scenarios have repeated `pool-3` determinism and fresh re-plan action-set checks |
 | Contingency: per-part affinity | Not needed so far |
-| 6. Record and update the notes | Not started |
+| 6. Record and update the notes | **Done** (2026-12-22) — verification report §7 and assumptions A2/M5/M1 updated |
 
 ---
 
@@ -640,6 +640,8 @@ Document the reason and the result in the notes.
 ---
 
 ## 7. Phase 6 — record and update the notes
+
+**Status: done (2026-12-22).**
 
 At the end, update the notes (leave the changes uncommitted):
 
