@@ -1063,7 +1063,9 @@ results. Parts that have such scriptlets must keep the coarse `PRIME` footprint.
    prerequisites from the sequencer itself and cross-checks them with an independent
    implementation.
 4. Extend the harness to cover organize-to-overlay (with partitions), overlay plans
-   with prior state and `REAPPLY`, partitions, and application callbacks.
+   with prior state and `REAPPLY`, and application callbacks. The prototype already
+   covers partitions and an incremental `RERUN` plan; the remaining overlay cases
+   need a root-enabled execution environment.
 5. Prototype the slot executor itself, in the same directory: a process pool that
    dispatches against the prerequisites, with the drain policy and ordered output of
    §8.6. Then run the `N = 1` versus `N > 1` differential tests on real projects.

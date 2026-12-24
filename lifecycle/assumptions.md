@@ -29,7 +29,7 @@ on 2026-12-22 with identical results ([verification-report.md](verification-repo
 | A6 | Results are compared on the same plan object | Design rule | [parallelization.md §8.5](parallelization.md#85-assumptions-the-correctness-argument-rests-on) |
 | S1 | A parallel run leaves state that the next plan reads the same way | **Verified** for the tested scenarios | [§4](#4-s1-state-file-ordering-and-the-next-plan) |
 | M1 | Failed actions leave partial writes | Open; not modelled; the prototype compares only the serial prefix | [§6](#6-open-problems-in-the-model) |
-| M2 | Coverage: organize-to-overlay, overlay with prior state, `REAPPLY`, partitions, build slices | Open | [§6](#6-open-problems-in-the-model) |
+| M2 | Coverage: organize-to-overlay, overlay with prior state, `REAPPLY`, build slices, stage packages, callbacks and non-nil plugins | Open | [§6](#6-open-problems-in-the-model) |
 | M3 | The general theorem is not proved; an inductive invariant is Apalache-checked for two plans (with and without a failure) and a TLAPS module checks its supporting lemmas for arbitrary plans | Partly done | [§6](#6-open-problems-in-the-model) |
 | M4 | The planner model and the executor model aren't joined | Open | [§6](#6-open-problems-in-the-model) |
 | M5 | No slot executor in craft-parts; speedups use assumed weights | Prototype exists; not integrated | [§6](#6-open-problems-in-the-model) |
@@ -265,12 +265,13 @@ Parallelism doesn't make this worse, as long as the footprints hold.
   state entries left by actions after the failure are ignored, so partial writes
   after the failure are not checked.
 - **M2, coverage.** Not exercised in the model: organize-to-overlay, overlay
-  plans with prior state and `REAPPLY`, partitions, build slices, stage
-  packages, and plugins other than nil and dump. The prototype now runs a
-  multi-partition differential scenario and simulates overlay serialization at
-  the scheduler level (with a negative control); real overlay execution through
-  the pool still needs overlay actions to run where the in-memory overlay state
-  is consistent. All scenarios have at most 6 parts. *Current scope:*
+  plans with prior state and `REAPPLY`, build slices, stage packages, and
+  plugins other than nil and dump. The prototype now runs multi-partition and
+  incremental `RERUN` differential scenarios and simulates overlay serialization
+  at the scheduler level (with a negative control); real overlay execution
+  through the pool still needs overlay actions to run where the in-memory
+  overlay state is consistent. All scenarios have at most 6 parts.
+  *Current scope:*
   overlays are deferred — both cases will have to be covered later because applications
   differ — and partitions are assumed always enabled, so a single execution flow is
   modelled; the coarse `stage`/`prime` resource is the union over the per-partition

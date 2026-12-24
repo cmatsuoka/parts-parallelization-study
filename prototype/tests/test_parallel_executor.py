@@ -22,7 +22,9 @@ pytestmark = pytest.mark.skipif(
 )
 
 
-@pytest.mark.parametrize("name", ["two-parts", "chain", "organized", "fail-build"])
+@pytest.mark.parametrize(
+    "name", ["two-parts", "chain", "organized", "fail-build", "rerun-prime"]
+)
 def test_pool_one_matches_serial(name: str, tmp_path: Path) -> None:
     """One pool slot is exactly the serial loop."""
     problems = parallel.check_scenario(
