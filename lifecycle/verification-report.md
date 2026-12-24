@@ -121,7 +121,7 @@ done
 |---|---|---|
 | `SlotExecutorSerial` (1 slot, lowest, failure at 13) | pass | pass, 27 distinct |
 | `SlotExecutor` (3 slots, no overlay) | pass | pass, 244 distinct |
-| `SlotExecutorOverlay` | pass | pass, 404 distinct |
+| `SlotExecutorOverlay` | pass | pass, 75 distinct |
 | `SlotExecutorFail` (failures at 8 and 13) | pass | pass, 378 distinct |
 | ad hoc `Slots = 19`, failures, no overlay | pass | pass, 237 distinct |
 | ad hoc `Slots = 19`, failures, overlay | pass | pass, 381 distinct |
@@ -130,6 +130,16 @@ done
 
 The two ad hoc configurations are the "unbounded slots" row of
 [model/README.md §3](model/README.md#3-slotcore-and-slotexecutor-prerequisites-and-execution-slots).
+
+The overlay result uses the effective parent-owned barrier relation now
+represented in `model/SlotExecutor.tla`: an action that reads or writes the
+shared `overlay` resource depends on every earlier action, and every later
+action depends on the earlier overlay barrier. This serializes overlay
+ownership while leaving non-overlay actions in the gaps between barriers
+eligible for parallel execution. The `planner` mode deliberately omits these
+edges and remains a negative control; `SlotExecutorPlannerOverlay` violates
+`QuiescentConverges` because sequencer-only prerequisites allow concurrent
+overlay actions.
 
 ### 3.3 Generated instances from real sequencer plans
 
@@ -302,14 +312,23 @@ omitted):
 - `StartPreserves`, `FinishPreserves` and their assembly `NextPreserves`:
   `AJ /\ [Next]_vars => AJ'` for an arbitrary plan, covering the `Start` and
   `Finish` step cases and the stuttering case;
-- `Main <1>3`: `AJ => QConv`.
+- `Main <1>3`: `AJ => QConv`;
+- `DirectConflictPrereqsSufficient`: direct prerequisites for every earlier
+   conflicting action imply the transitive prerequisite-closure hypothesis
+   `Sufficient` used by the invariant proof.
 
-Omitted: `Main <1>4`, the final PTL step that derives `Spec => []QConv` from
+The current run reports **492 obligations proved** with
+`../tools/tlapm --nofp lifecycle/model/tlaps/SlotCoreProof.tla` (the earlier
+state of this section reported 483, before the direct-prerequisite bridge was
+added). The `-C` Isabelle run also checks those 492 state-level obligations.
+
+Omitted: `Main <1>4`, the final temporal step that derives `Spec => []QConv` from
 initialization, preservation and consequence. The theorem `Main` is therefore
 **not yet proved**, and M3 in
 [assumptions.md](assumptions.md) stays open; what changed is that every
-propositional ingredient the assembly decomposes into is now machine-checked
-for arbitrary plans, and only the standard temporal step remains.
+propositional ingredient the assembly decomposes into, including the
+concrete-to-abstract prerequisite bridge, is now machine-checked for arbitrary
+plans, and only the standard temporal step remains.
 
 Four behaviours of this `tlapm` build are worth knowing when continuing:
 
@@ -328,6 +347,16 @@ Four behaviours of this `tlapm` build are worth knowing when continuing:
    applying a resource-indexed comprehension needs `PlanRes`. Naming `Isa` in
    a `BY` restricts the step to Isabelle, which can be too slow for these
    goals.
+
+The remaining temporal gap was tested independently with both temporal
+backends available in this toolchain. LS4 via `PTL` and Isabelle via `Isa`
+both rejected the abstract bridge obligations
+`Init /\ [][Next]_vars => []AJ` and `[]AJ => []QConv`; the helper lemmas were
+removed rather than treating the obsolete `RuleINV1` or
+`RuleInvImplication` library declarations as proof. The library itself marks
+those rules obsolete and unsound for current TLAPS temporal semantics. The
+next proof task is therefore a separately checked temporal-induction artifact
+or a concrete temporal decomposition, not more slot-level invariant lemmas.
 
 ## 6. Feasibility assessment
 

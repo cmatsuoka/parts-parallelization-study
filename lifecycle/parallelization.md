@@ -732,7 +732,7 @@ lowest-index dispatch runs the plan order exactly) and `NoStuckState` (no deadlo
 |---|---|---|---|---|
 | `SlotExecutorSerial.cfg` | 1, lowest-index | on | footprint, failure at 13 | all properties hold (27 states) |
 | `SlotExecutor.cfg` | 3 | off | footprint | all properties hold (244 distinct states) |
-| `SlotExecutorOverlay.cfg` | 3 | on | footprint | all properties hold (404 distinct states) |
+| `SlotExecutorOverlay.cfg` | 3 | on | footprint | all properties hold (75 distinct states with parent-owned overlay barriers) |
 | `SlotExecutorFail.cfg` | 3 | on | footprint, failures at 8 and 13 | all properties hold (378 distinct states) |
 | ad hoc, `Slots = 19` | unbounded | off / on | footprint, failures at 8 and 13 | all properties hold (237 / 381 distinct states) |
 | `SlotExecutorPlanner.cfg` | 3 | off | sequencer-only | **violated**: `12 c STAGE` starts while `4 a BUILD` is still running, so the collision check reads `a`'s install dir before `a` is built. Serially it reads it after. |

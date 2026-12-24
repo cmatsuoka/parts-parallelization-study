@@ -10,7 +10,7 @@ Three TLA+ models, all checkable with TLC.
 | [`slot_conformance.py`](slot_conformance.py) | Generates `SlotCore` instances from the real sequencer's plans and the prototype prerequisite algorithm, and runs TLC over them. |
 | [`CurrentLifecycle.tla`](CurrentLifecycle.tla) | A *faithful* model of the craft-parts **planner as implemented today**, conformance-tested against the real `craft_parts` sequencer. This is the discovery artefact the lifecycle DSL's vocabulary is derived from. |
 | [`apalache/`](apalache/) | An inductive invariant for the general theorem's shape, checked with Apalache for one plan, with a negative control and a TLC cross-check of the transcription. |
-| [`tlaps/`](tlaps/SlotCoreProof.tla) | The general theorem over `SlotCore` in TLAPS: the supporting lemmas, `Init => AJ`, the inductive preservation `AJ /\ [Next]_vars => AJ'`, and `AJ => QConv` are checked; only the final temporal assembly step is omitted. |
+| [`tlaps/`](tlaps/SlotCoreProof.tla) | The general theorem over `SlotCore` in TLAPS: 492 state-level obligations, including the prerequisite-sufficiency bridge, are checked; only the final temporal assembly step is omitted. |
 
 ---
 
@@ -296,8 +296,12 @@ Each instance binds the plan constants with `<-` in its `.cfg`.
 ### Hand-written instances
 
 `SlotExecutor.tla` adds `Overlay`, which selects between the two plans, and `Mode`,
-either `"footprint"` (conflict edges) or `"planner"` (only the edges the sequencer knows
-today).
+either `"footprint"` (conflict edges plus effective parent-owned overlay
+barriers) or `"planner"` (only the edges the sequencer knows today). In
+footprint mode, every action that reads or writes `overlay` waits for all
+earlier actions, and later actions wait for that barrier. This models the
+single parent-owned overlay mount and layer state. Planner mode intentionally
+omits the barrier as a negative control.
 
 ```bash
 for c in SlotExecutorSerial SlotExecutor SlotExecutorOverlay SlotExecutorFail \
@@ -307,7 +311,10 @@ done
 ```
 
 The four `footprint` configurations must pass. The two `Planner` configurations must
-**fail** `QuiescentConverges`.
+**fail** `QuiescentConverges`; in particular, `SlotExecutorPlannerOverlay`
+exposes concurrent overlay actions. The current barrier-enabled overlay
+configuration passes TLC with 75 distinct states; the no-overlay footprint
+configuration passes with 244 states.
 
 ### Generated instances from the real sequencer
 
@@ -410,8 +417,10 @@ non-recursive `AFold` (as `apalache/SlotInductive.tla` does) and a
 closure-form `Sufficient`. The last-writer lemmas, `NoConflictRunning`, the
 `Finish` preservation `FinishMain`, the initialization `Init => AJ`, the
 inductive step `AJ /\ [Next]_vars => AJ'` (through `StartPreserves`,
-`FinishPreserves` and `NextPreserves`), and `AJ => QConv` are checked — 483
-obligations, all proved. Only the final temporal assembly `Main <1>4`,
+`FinishPreserves` and `NextPreserves`), and `AJ => QConv` are checked — 492
+obligations, all proved. The `DirectConflictPrereqsSufficient` lemma also
+connects direct conflict prerequisites to the closed-set `Sufficient`
+hypothesis. Only the final temporal assembly `Main <1>4`,
 deriving `Spec => []QConv` from initialization, preservation and
 consequence, is omitted, so the theorem is not yet obtained. Status and the
 practical notes for continuing:
