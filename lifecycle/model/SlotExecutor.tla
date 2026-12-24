@@ -112,8 +112,15 @@ HandConflict(i, j) ==
   \/ HandWrites(i) \cap (HandReads(j) \cup HandWrites(j)) /= {}
   \/ HandReads(i) \cap HandWrites(j) /= {}
 
+OverlayBarrier(i) == "overlay" \in HandReads(i) \cup HandWrites(i)
+
+OverlayBarrierPrereq(i) ==
+  { j \in 1..(i-1) : OverlayBarrier(i) \/ OverlayBarrier(j) }
+
 HandPrereq(i) ==
   IF Mode = "planner" THEN PlannerPrereq(i)
-  ELSE PlannerPrereq(i) \cup { j \in 1..(i-1) : HandConflict(j, i) }
+  ELSE PlannerPrereq(i)
+       \cup { j \in 1..(i-1) : HandConflict(j, i) }
+       \cup IF Mode = "footprint" THEN OverlayBarrierPrereq(i) ELSE {}
 
 =============================================================================

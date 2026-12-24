@@ -143,6 +143,9 @@ LEMMA ConflictSymmetric ==
 
 DownClosed(T) == \A i \in T : Prereq(i) \subseteq T
 
+DirectConflictPrereqs ==
+  \A i \in Idx : \A j \in Idx : j < i /\ Conflict(j, i) => j \in Prereq(i)
+
 (***************************************************************************)
 (* The sufficiency hypothesis, in non-recursive form: every set closed    *)
 (* under prerequisites that contains i also contains each earlier         *)
@@ -153,6 +156,24 @@ Sufficient ==
   \A T \in SUBSET Idx :
     DownClosed(T) =>
       \A i \in T : \A j \in Idx : j < i /\ Conflict(j, i) => j \in T
+
+LEMMA DirectConflictPrereqsSufficient ==
+  ASSUME DirectConflictPrereqs
+  PROVE Sufficient
+  <1>1. \A T \in SUBSET Idx :
+          DownClosed(T) =>
+            \A i \in T : \A j \in Idx : j < i /\ Conflict(j, i) => j \in T
+    <2>1. ASSUME NEW T \in SUBSET Idx, DownClosed(T),
+                 NEW i \in T, NEW j \in Idx, j < i, Conflict(j, i)
+      PROVE j \in T
+      <3>1. j \in Prereq(i)
+        BY <2>1 DEF DirectConflictPrereqs
+      <3>2. QED
+        BY <2>1, <3>1 DEF DownClosed
+    <2>2. QED
+      BY <2>1
+  <1>2. QED
+    BY <1>1 DEF Sufficient
 
 LEMMA SufficientElim ==
   ASSUME NEW S0 \in SUBSET Idx, DownClosed(S0), Sufficient,
