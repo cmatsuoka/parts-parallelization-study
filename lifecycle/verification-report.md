@@ -42,7 +42,7 @@ dispatches any action whose prerequisites have completed
 | [assumptions.md](assumptions.md) | Every assumption the result rests on, its verification status, and the open problems. |
 | [model/](model/README.md) | `LifecycleMini`, `CurrentLifecycle`, `SlotCore`, `SlotExecutor`, and the two conformance harnesses. |
 | [model/apalache/](model/apalache/) | The Apalache inductive-invariant check of §5 and the TLC cross-check of its transcription. |
-| [model/tlaps/](model/tlaps/) | The TLAPS proof module carrying the invariant to the parametric theorem over `SlotCore` (§5.1, in progress). |
+| [model/tlaps/](model/tlaps/) | The TLAPS proof module carrying the invariant to the parametric theorem over `SlotCore` (§5.1). |
 | [../validation/dsl/](../validation/dsl/README.md) | The lifecycle DSL: design, validation strategy, implementation plan. |
 | `../prototype/` | The `PrerequisiteSequencer` prototype, the footprint table, the slot executor prototype, the unit and integration tests, and the audit, replan and parallel differential harnesses. |
 
@@ -298,16 +298,20 @@ omitted):
   cannot be running at the same time);
 - `FinishMain`: a finishing action preserves `<<val, rf>> = AFold(done)`, the
   key preservation obligation, for an arbitrary plan;
+- `InitAJ`: `Init => AJ`, the initialization of every invariant conjunct;
+- `StartPreserves`, `FinishPreserves` and their assembly `NextPreserves`:
+  `AJ /\ [Next]_vars => AJ'` for an arbitrary plan, covering the `Start` and
+  `Finish` step cases and the stuttering case;
 - `Main <1>3`: `AJ => QConv`.
 
-Omitted: `Init => AJ` and `AJ /\ [Next]_vars => AJ'`, i.e. the assembly of the
-inductive invariant over the `Start` and `Finish` cases, and the final PTL
-step. The theorem `Main` is therefore **not yet proved**, and M3 in
-[assumptions.md](assumptions.md) stays open; what changed is that every lemma
-the assembly decomposes into, except the assembly itself, is now
-machine-checked for arbitrary plans instead of one instance.
+Omitted: `Main <1>4`, the final PTL step that derives `Spec => []QConv` from
+initialization, preservation and consequence. The theorem `Main` is therefore
+**not yet proved**, and M3 in
+[assumptions.md](assumptions.md) stays open; what changed is that every
+propositional ingredient the assembly decomposes into is now machine-checked
+for arbitrary plans, and only the standard temporal step remains.
 
-Three behaviours of this `tlapm` build are worth knowing when continuing:
+Four behaviours of this `tlapm` build are worth knowing when continuing:
 
 1. `RECURSIVE` definitions are rejected, so recursive helpers must be given
    non-recursive characterizations.
@@ -317,6 +321,13 @@ Three behaviours of this `tlapm` build are worth knowing when continuing:
    diverge, even on goals like `val' \in [Res -> 0..N]`; splitting `AJ` into
    named conjuncts (`AJ1`..`AJ8`) and proving each with small intermediate
    steps avoids it.
+4. Primed goals and `EXCEPT` applications need their supporting definitions
+   and typing facts in the `DEF` list: without `TypeOK` a primed conjunct
+   stays opaque and a prover reports a spurious counterexample, applying a
+   function `EXCEPT` needs the function's type fact to be well-defined, and
+   applying a resource-indexed comprehension needs `PlanRes`. Naming `Isa` in
+   a `BY` restricts the step to Isabelle, which can be too slow for these
+   goals.
 
 ## 6. Feasibility assessment
 
@@ -496,8 +507,8 @@ What we have so far:
   respects the dependencies ends in the same state as running one action at a
   time. The argument is machine-checked on small plans, the key invariant has
   been machine-checked for one plan, and a TLAPS proof module now
-  machine-checks the core lemmas over arbitrary plans - the final assembly of
-  that parametric proof is still open (§5.1).
+  machine-checks the invariant assembly over arbitrary plans - only the final
+  temporal step of that parametric proof is still open (§5.1).
 - A separate model of today's lifecycle has been checked against the real
   planner.
 - The prototype and the first craft-parts integration execute real projects
@@ -522,10 +533,10 @@ observed in the cases tested so far", not "proved impossible to differ".
    two-part nil-plugin scenario, including differential tests for more
    lifecycle steps and failure cases (A2, M1, M5).
 2. **Finish the TLAPS assembly** for the general theorem over `SlotCore`:
-   `Init => AJ` and `AJ /\ [Next]_vars => AJ'` in
-   [model/tlaps/SlotCoreProof.tla](model/tlaps/SlotCoreProof.tla), whose
-   supporting lemmas are already checked (§5.1). Extend the Apalache instances
-   (overlay, failures, more plans) in the meantime.
+   the final temporal step `Spec => []QConv` (`Main <1>4`) in
+   [model/tlaps/SlotCoreProof.tla](model/tlaps/SlotCoreProof.tla), now that
+   initialization, preservation and consequence are checked (§5.1). Extend the
+   Apalache instances (overlay, failures, more plans) in the meantime.
 3. **Model the two-phase `CommitPrereq` edges** (§8.9.3) if the manifest-based
    collision check or other atomically published resources are wanted.
 4. **Join the planner model and the executor model** (M4) so "same result" is

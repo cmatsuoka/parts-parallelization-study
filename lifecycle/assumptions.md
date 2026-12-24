@@ -294,10 +294,11 @@ Parallelism doesn't make this worse, as long as the footprints hold.
   ([model/tlaps/](model/tlaps/),
   [verification-report.md §5.1](verification-report.md#51-tlaps-the-parametric-proof-module-in-progress)):
   over `SlotCore` with the plan parameters as constants, it machine-checks the
-  last-writer and prerequisite lemmas, `NoConflictRunning`, and the `Finish`
-  preservation of `<<val, rf>> = AFold(done)`, but the assembly of the
-  inductive invariant (`Init => AJ`, `AJ /\ [Next]_vars => AJ'`) is still
-  omitted, so the theorem is not obtained yet. It also assumes `PlanRes`
+  last-writer and prerequisite lemmas, `NoConflictRunning`, the `Finish`
+  preservation of `<<val, rf>> = AFold(done)`, and the invariant assembly
+  `Init => AJ` and `AJ /\ [Next]_vars => AJ'`; only the final temporal step
+  deriving `Spec => []QConv` is still omitted, so the theorem is not obtained
+  yet. It also assumes `PlanRes`
   (`Reads(i), Writes(i) \subseteq Res`), and `tlapm` rejects the recursive
   `Fold` and `Anc`, so the module uses the non-recursive `AFold` and a
   closure-form `Sufficient` whose equivalence with the originals is
@@ -322,11 +323,12 @@ Parallelism doesn't make this worse, as long as the footprints hold.
 
 1. Extend the audit to more plugins and to stage packages in an environment where
    apt is available (a container), mapping the cache dirs (A3).
-2. Finish the TLAPS assembly over `SlotCore`
+2. Finish the TLAPS proof over `SlotCore`
    ([parallelization.md §8.7.2](parallelization.md#872-the-general-theorem)):
-   [model/tlaps/SlotCoreProof.tla](model/tlaps/SlotCoreProof.tla) already
-   checks the supporting lemmas and the `Finish` preservation, so what remains
-   is `Init => AJ` and `AJ /\ [Next]_vars => AJ'`
+   [model/tlaps/SlotCoreProof.tla](model/tlaps/SlotCoreProof.tla) now checks
+   the supporting lemmas, `Init => AJ` and the inductive step
+   `AJ /\ [Next]_vars => AJ'`, so what remains is the final temporal assembly
+   of `Spec => []QConv` (`Main <1>4`)
    ([verification-report.md §5.1](verification-report.md#51-tlaps-the-parametric-proof-module-in-progress)).
    Extend the Apalache instances (overlay, failures, more plans) meanwhile.
 3. Run the audit over the craft-parts integration suite in CI (A1 at scale).

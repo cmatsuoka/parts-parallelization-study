@@ -607,11 +607,124 @@ LEMMA InitAJ ==
     BY <1>1, <1>2, <1>3, <1>4, <1>5, <1>6, <1>7, <1>8
        DEF AJ, AJ1, AJ2, AJ3, AJ4, AJ5, AJ6, AJ7, AJ8
 
+(***************************************************************************)
+(* Invariant preservation.  Sufficient is needed only by Finish: the      *)
+(* snapshot conjuncts rely on conflict-freedom (NoConflictRunning) and    *)
+(* AJ8 relies on FinishMain; Start preserves AJ unconditionally.          *)
+(*                                                                         *)
+(* Proved here: StartPreserves, FinishPreserves and their assembly        *)
+(* NextPreserves.  Still omitted: Main <1>4, the temporal assembly of      *)
+(* initialization, preservation and consequence into Spec => []QConv.      *)
+(***************************************************************************)
+LEMMA StartPreserves ==
+  ASSUME AJ, NEW i \in Idx, Start(i)
+  PROVE AJ'
+  <1>1. TypeOK'
+    <2>1. val' = val /\ rf' = rf /\ done' = done
+      BY DEF Start
+    <2>2. running' \subseteq Idx /\ started' \subseteq Idx
+      BY DEF Start, AJ, AJ1, TypeOK
+    <2>3. snap' \in [Idx -> [Res -> 0..N]]
+      BY NNat DEF Start, AJ, AJ1, TypeOK
+    <2>4. QED
+      BY <2>1, <2>2, <2>3 DEF TypeOK, AJ, AJ1
+  <1>2. started' = running' \cup done'
+    BY DEF Start, AJ, AJ2
+  <1>3. running' \cap done' = {}
+    BY DEF Start, Ready, AJ, AJ2, AJ3
+  <1>4. DownClosed(done')
+    BY DEF Start, AJ, AJ4
+  <1>5. \A j \in running' : Prereq(j) \subseteq done'
+    BY DEF Start, Ready, AJ, AJ5
+  <1>6. \A j \in running' : \A x \in Reads(j) : snap'[j][x] = val'[x]
+    <2>1. i \notin running
+      BY DEF Start, Ready, AJ, AJ2
+    <2>2. \A x \in Reads(i) : snap'[i][x] = val'[x]
+      BY PlanRes DEF Start, AJ, AJ1, TypeOK
+    <2>3. \A j \in running : \A x \in Reads(j) : snap'[j][x] = val'[x]
+      BY <2>1 DEF Start, AJ, AJ1, AJ6, TypeOK
+    <2>4. QED
+      BY <2>2, <2>3 DEF Start
+  <1>7. \A j \in Idx : \A x \in Res \ Reads(j) : snap'[j][x] = 0
+    <2>1. \A x \in Res \ Reads(i) : snap'[i][x] = 0
+      BY DEF Start, AJ, AJ1, TypeOK
+    <2>2. \A j \in Idx \ {i} : \A x \in Res \ Reads(j) : snap'[j][x] = 0
+      BY DEF Start, AJ, AJ1, AJ7, TypeOK
+    <2>3. QED
+      BY <2>1, <2>2
+  <1>8. <<val', rf'>> = AFold(done')
+    BY DEF Start, AJ, AJ8
+  <1>9. QED
+    BY <1>1, <1>2, <1>3, <1>4, <1>5, <1>6, <1>7, <1>8
+       DEF AJ, AJ1, AJ2, AJ3, AJ4, AJ5, AJ6, AJ7, AJ8
+
+LEMMA FinishPreserves ==
+  ASSUME Sufficient, AJ, NEW i \in Idx, Finish(i)
+  PROVE AJ'
+  <1>1. TypeOK'
+    BY NoRFType, IdxSubset DEF Finish, AJ, AJ1, TypeOK
+  <1>2. started' = running' \cup done'
+    BY DEF Finish, AJ, AJ2
+  <1>3. running' \cap done' = {}
+    BY DEF Finish, AJ, AJ3
+  <1>4. DownClosed(done')
+    BY ClosedAdd DEF Finish, AJ, AJ1, AJ4, AJ5, TypeOK
+  <1>5. \A j \in running' : Prereq(j) \subseteq done'
+    BY DEF Finish, AJ, AJ5
+  <1>6. \A j \in running' : \A x \in Reads(j) : snap'[j][x] = val'[x]
+    <2>1. ASSUME NEW j \in running', NEW x \in Reads(j)
+          PROVE  snap'[j][x] = val'[x]
+      <3>1. j /= i
+        BY DEF Finish
+      <3>2. ASSUME x \in Writes(i) PROVE FALSE
+        <4>1. Conflict(i, j)
+          BY <2>1, <3>2 DEF Conflict
+        <4>2. j \in running
+          BY <3>1 DEF Finish
+        <4>3. QED
+          BY <4>1, <4>2, <3>1, NoConflictRunning
+             DEF Finish, AJ, AJ1, AJ3, AJ4, AJ5, TypeOK
+      <3>3. snap'[j][x] = snap[j][x]
+        BY <3>1 DEF Finish, AJ, AJ1, TypeOK
+      <3>4. snap[j][x] = val[x]
+        BY <2>1, <3>1 DEF Finish, AJ, AJ6
+      <3>5. val'[x] = val[x]
+        BY <3>2, PlanRes DEF Finish, AJ, AJ1, TypeOK
+      <3>6. QED
+        BY <3>3, <3>4, <3>5
+    <2>2. QED
+      BY <2>1
+  <1>7. \A j \in Idx : \A x \in Res \ Reads(j) : snap'[j][x] = 0
+    <2>1. \A x \in Res \ Reads(i) : snap'[i][x] = 0
+      BY DEF Finish, NoRF, AJ, AJ1, TypeOK
+    <2>2. \A j \in Idx \ {i} : \A x \in Res \ Reads(j) : snap'[j][x] = 0
+      BY DEF Finish, AJ, AJ1, AJ7, TypeOK
+    <2>3. QED
+      BY <2>1, <2>2
+  <1>8. <<val', rf'>> = AFold(done')
+    BY FinishMain
+       DEF Finish, AJ, AJ1, AJ3, AJ4, AJ5, AJ6, AJ7, AJ8, TypeOK
+  <1>9. QED
+    BY <1>1, <1>2, <1>3, <1>4, <1>5, <1>6, <1>7, <1>8
+       DEF AJ, AJ1, AJ2, AJ3, AJ4, AJ5, AJ6, AJ7, AJ8
+
+LEMMA NextPreserves ==
+  ASSUME Sufficient, AJ, [Next]_vars
+  PROVE AJ'
+  <1>1. ASSUME \E i \in Idx : Start(i) PROVE AJ'
+    BY <1>1, StartPreserves
+  <1>2. ASSUME \E i \in Idx : Finish(i) PROVE AJ'
+    BY <1>2, FinishPreserves
+  <1>3. vars' = vars => AJ'
+    BY DEF vars, AJ, AJ1, AJ2, AJ3, AJ4, AJ5, AJ6, AJ7, AJ8, TypeOK
+  <1>4. QED
+    BY <1>1, <1>2, <1>3 DEF Next
+
 THEOREM Main == Sufficient => (Spec => []QConv)
   <1>1. Init => AJ
     BY InitAJ
-  <1>2. AJ /\ [Next]_vars => AJ'
-    PROOF OMITTED
+  <1>2. Sufficient => (AJ /\ [Next]_vars => AJ')
+    BY NextPreserves
   <1>3. AJ => QConv
     BY DEF AJ, AJ8, QConv
   <1>4. QED

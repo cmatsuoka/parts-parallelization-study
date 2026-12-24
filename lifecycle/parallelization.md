@@ -1075,5 +1075,7 @@ results. Parts that have such scriptlets must keep the coarse `PRIME` footprint.
    opt-in mode. If it is, model the two-phase edges of §8.9.3 in `SlotCore` before
    relying on manifest-based collision checks.
 8. Carry the Apalache-checked invariant `AJ` ([model/apalache/](model/apalache/)) to a
-   TLAPS proof of the general theorem (§8.7.2), and extend the Apalache instances to
+   TLAPS proof of the general theorem (§8.7.2) — initialization and the inductive
+   step are checked in `SlotCoreProof.tla`, the final temporal assembly step remains —
+   and extend the Apalache instances to
    overlay, failures and more plans in the meantime.

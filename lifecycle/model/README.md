@@ -10,7 +10,7 @@ Three TLA+ models, all checkable with TLC.
 | [`slot_conformance.py`](slot_conformance.py) | Generates `SlotCore` instances from the real sequencer's plans and the prototype prerequisite algorithm, and runs TLC over them. |
 | [`CurrentLifecycle.tla`](CurrentLifecycle.tla) | A *faithful* model of the craft-parts **planner as implemented today**, conformance-tested against the real `craft_parts` sequencer. This is the discovery artefact the lifecycle DSL's vocabulary is derived from. |
 | [`apalache/`](apalache/) | An inductive invariant for the general theorem's shape, checked with Apalache for one plan, with a negative control and a TLC cross-check of the transcription. |
-| [`tlaps/`](tlaps/SlotCoreProof.tla) | The general theorem over `SlotCore` in TLAPS: the supporting lemmas and the `Finish` preservation are checked; the invariant assembly is still omitted. |
+| [`tlaps/`](tlaps/SlotCoreProof.tla) | The general theorem over `SlotCore` in TLAPS: the supporting lemmas, `Init => AJ`, the inductive preservation `AJ /\ [Next]_vars => AJ'`, and `AJ => QConv` are checked; only the final temporal assembly step is omitted. |
 
 ---
 
@@ -408,7 +408,11 @@ fixed plan of `apalache/`. TLAPS is installed outside the repository, in
 `tlapm` rejects `RECURSIVE` operator definitions, so the module uses the
 non-recursive `AFold` (as `apalache/SlotInductive.tla` does) and a
 closure-form `Sufficient`. The last-writer lemmas, `NoConflictRunning`, the
-`Finish` preservation `FinishMain`, and `AJ => QConv` are checked; the
-assembly `Init => AJ` and `AJ /\ [Next]_vars => AJ'` is still omitted, so the
-theorem is not yet proved. Status and the practical notes for continuing:
+`Finish` preservation `FinishMain`, the initialization `Init => AJ`, the
+inductive step `AJ /\ [Next]_vars => AJ'` (through `StartPreserves`,
+`FinishPreserves` and `NextPreserves`), and `AJ => QConv` are checked — 483
+obligations, all proved. Only the final temporal assembly `Main <1>4`,
+deriving `Spec => []QConv` from initialization, preservation and
+consequence, is omitted, so the theorem is not yet obtained. Status and the
+practical notes for continuing:
 [../verification-report.md §5.1](../verification-report.md#51-tlaps-the-parametric-proof-module-in-progress).
