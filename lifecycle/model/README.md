@@ -403,9 +403,11 @@ Results and caveats:
 ### 4.1 Concrete temporal bridge
 
 `TemporalBridge.tla` names the induction ingredients and checks the concrete
-temporal consequence `Spec => []BridgeGood` for the footprint-mode overlay
-plan with `TemporalBridgeOverlay.cfg`. The `BridgeGood` predicate is
-`TypeOK /\\ QuiescentConverges`. TLC checks the complete finite state graph:
+temporal consequence `Spec => []QuiescentConverges` for the footprint-mode
+overlay plan with `TemporalBridgeOverlay.cfg`. The auxiliary
+`Spec => []BridgeGood` property is an invariant check, where
+`BridgeGood == TypeOK /\\ QuiescentConverges`; it is not an independent proof
+of the temporal induction rule. TLC checks the complete finite state graph:
 75 distinct states, no errors. This is a finite-instance temporal check; it
 does not prove the arbitrary-plan `Main <1>4` obligation in
 `tlaps/SlotCoreProof.tla`.

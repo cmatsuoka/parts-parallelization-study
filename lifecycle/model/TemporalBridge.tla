@@ -16,6 +16,7 @@ BridgeGood == TypeOK /\ QuiescentConverges
 InitBridge == Init => BridgeGood
 StepBridge == BridgeGood /\ [Next]_vars => BridgeGood'
 
-TemporalBridge == Spec => []BridgeGood
+TemporalInvariant == Spec => []BridgeGood
+TemporalBridge == Spec => []QuiescentConverges
 
 =============================================================================

@@ -363,10 +363,11 @@ or a concrete temporal decomposition, not more slot-level invariant lemmas.
 To separate the remaining temporal issue from the completed state-level
 reasoning, `model/TemporalBridge.tla` checks the finite overlay instance with
 `model/TemporalBridgeOverlay.cfg`. It defines `BridgeGood == TypeOK /\\
-QuiescentConverges` and checks the temporal property:
+QuiescentConverges` and checks these temporal properties:
 
 ```tla
 Spec => []BridgeGood
+Spec => []QuiescentConverges
 ```
 
 Command:
@@ -377,14 +378,18 @@ java -cp /path/to/tla2tools.jar tlc2.TLC -workers auto \
 ```
 
 Result: **No error**, with 75 distinct states and complete state-graph
-exploration. This validates the temporal consequence for the concrete
-footprint-mode overlay plan. It does not close the parametric TLAPS gap:
+exploration. The first property is an invariant check, and the direct second
+property checks the concrete temporal consequence for the footprint-mode
+overlay plan. This does not close the parametric TLAPS gap:
 `Main <1>4` remains omitted, and the named `InitBridge` and `StepBridge`
 operators in the artifact are explanatory induction ingredients rather than
-independent parametric theorem proofs. An attempted separate TLC property for
-`[]StepBridge` was rejected because `StepBridge` is an action and `[]` applies
-to state predicates; the combined `Spec => []BridgeGood` property is the
-valid concrete check of all reachable transitions.
+independent parametric theorem proofs. The second property
+(`Spec => []QuiescentConverges`) is a consequence of the first and is not
+counted as a separate proof, because `BridgeGood` already contains
+`QuiescentConverges`. An attempted separate TLC property for
+`[]StepBridge` was rejected because TLC does not support `[]` over action
+formulas; the combined properties are the valid concrete checks of
+all reachable transitions.
 
 ## 6. Feasibility assessment
 
