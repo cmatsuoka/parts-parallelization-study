@@ -346,6 +346,19 @@ AJ7 == \A i \in Idx : \A x \in Res \ Reads(i) : snap[i][x] = 0
 AJ8 == <<val, rf>> = AFold(done)
 AJ == AJ1 /\ AJ2 /\ AJ3 /\ AJ4 /\ AJ5 /\ AJ6 /\ AJ7 /\ AJ8
 
+LEMMA NoRFType ==
+  NoRF \in [Res -> 0..N]
+  <1>1. DOMAIN NoRF = Res
+    BY DEF NoRF
+  <1>2. \A x \in Res : NoRF[x] \in 0..N
+    BY NNat DEF NoRF
+  <1>3. QED
+    BY <1>1, <1>2 DEF NoRF
+
+LEMMA IndexedNoRFType ==
+  [i \in Idx |-> NoRF] \in [Idx -> [Res -> 0..N]]
+  BY NoRFType DEF Idx
+
 (***************************************************************************)
 (* Conflicting actions cannot run concurrently: the later one could not   *)
 (* have started while the earlier one was still running.                  *)
@@ -548,9 +561,55 @@ LEMMA FinishMain ==
 (***************************************************************************)
 (* Main theorem.                                                          *)
 (***************************************************************************)
+LEMMA InitAJ ==
+  ASSUME Init
+  PROVE AJ
+  <1>1. TypeOK
+    <2>1. val \in [Res -> 0..N]
+      BY NoRFType DEF Init
+    <2>2. rf \in [Idx -> [Res -> 0..N]]
+      BY IndexedNoRFType DEF Init
+    <2>3. snap \in [Idx -> [Res -> 0..N]]
+      BY IndexedNoRFType DEF Init
+    <2>4. running \subseteq Idx
+      BY DEF Init
+    <2>5. done \subseteq Idx
+      BY DEF Init
+    <2>6. started \subseteq Idx
+      BY DEF Init
+    <2>7. QED
+      BY <2>1, <2>2, <2>3, <2>4, <2>5, <2>6 DEF TypeOK
+  <1>2. started = running \cup done
+    BY DEF Init
+  <1>3. running \cap done = {}
+    BY DEF Init
+  <1>4. DownClosed(done)
+    BY DEF Init, DownClosed
+  <1>5. \A i \in running : Prereq(i) \subseteq done
+    BY DEF Init
+  <1>6. \A i \in running : \A x \in Reads(i) : snap[i][x] = val[x]
+    BY DEF Init, NoRF
+  <1>7. \A i \in Idx : \A x \in Res \ Reads(i) : snap[i][x] = 0
+    <2>1. \A i \in Idx : \A x \in Res \ Reads(i) : NoRF[x] = 0
+      BY DEF NoRF
+    <2>2. QED
+      BY <2>1 DEF Init
+  <1>8. <<val, rf>> = AFold(done)
+    <2>1. \A x \in Res : LastWriter({}, x) = 0
+      BY LWEmpty
+    <2>2. [x \in Res |-> LastWriter({}, x)] = NoRF
+      BY <2>1 DEF NoRF
+    <2>3. AFold({}) = <<NoRF, [i \in Idx |-> NoRF]>>
+      BY <2>1, <2>2 DEF AFold, NoRF, IsaWithSetExtensionality
+    <2>4. QED
+      BY <2>3 DEF Init
+  <1>9. QED
+    BY <1>1, <1>2, <1>3, <1>4, <1>5, <1>6, <1>7, <1>8
+       DEF AJ, AJ1, AJ2, AJ3, AJ4, AJ5, AJ6, AJ7, AJ8
+
 THEOREM Main == Sufficient => (Spec => []QConv)
   <1>1. Init => AJ
-    PROOF OMITTED
+    BY InitAJ
   <1>2. AJ /\ [Next]_vars => AJ'
     PROOF OMITTED
   <1>3. AJ => QConv
