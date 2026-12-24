@@ -2,10 +2,10 @@
 (***************************************************************************)
 (* A concrete temporal-induction bridge for the hand-written overlay plan.  *)
 (*                                                                         *)
-(* SlotCoreProof.tla proves the corresponding state-level obligations for  *)
-(* arbitrary plans, but the installed TLAPS temporal backends do not        *)
-(* discharge the final abstract lifting rule.  This module makes that      *)
-(* lifting obligation explicit and lets TLC check it for one finite plan.   *)
+(* SlotCoreProof.tla proves the temporal consequence for arbitrary plans    *)
+(* in TLAPS.  This module checks it independently on the finite state      *)
+(* graph of the hand-written overlay plan, naming the induction ingredients  *)
+(* for review.                                                              *)
 (***************************************************************************)
 EXTENDS SlotExecutor
 
