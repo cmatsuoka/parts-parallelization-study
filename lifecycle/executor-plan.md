@@ -100,11 +100,13 @@ the contingency in that phase.
   threads (A2). Use `multiprocessing.get_context("fork")` explicitly: Python
   3.14 defaults to `forkserver`, which does **not** inherit the parent's
   executor.
-- **Overlay fallback.** If any action's footprint touches `overlay`, execute
-  the complete saved plan serially in the parent execution context. Overlay
-  needs one mount point and in-memory layer state that does not survive a
-  worker hop; the fallback preserves correctness without claiming overlay
-  parallelism. Non-overlay plans still use the process pool.
+- **Overlay barriers.** An action whose footprint touches `overlay` executes
+  synchronously in the parent execution context. It depends on every earlier
+  action and is a prerequisite of every later action, so it forms a barrier
+  between process-pool segments. The overlay manager's mount, layer hashes,
+  and teardown state remain parent-owned. Independent non-overlay actions
+  between barriers still use the process pool; per-overlay worker affinity is
+  rejected because it would stale the parent's overlay state.
 - **No apt, no root.** Scenarios use the `nil` plugin only, with no stage or
   build packages. Run planning/execution as the normal user.
 - **Plan once.** The plan order is not deterministic across processes
@@ -285,17 +287,18 @@ execute a plan cannot disagree.
 
 `run()` in the parent:
 
-1. If any action's footprint touches `overlay`, run the complete plan serially
-   in the parent context (overlay mounts and layer state are process-local)
-   and return. The scheduler is constructed first, so the prerequisite DAG is
-   validated in both paths.
+1. Compute effective prerequisites. For every overlay-touching action at index
+   `b`, add all indices less than `b` to its prerequisites and add `b` to the
+   prerequisites of every later action. This makes each such action a parent
+   barrier while preserving independent segments.
 2. Set the module globals used by the worker:
    `_WORKER_EXECUTOR = execution_context._executor`,
    `_WORKER_ACTIONS = list(plan.actions)`, `_WORKER_LOG_DIR = log_dir`.
 3. Create `ProcessPoolExecutor(max_workers=slots,
    mp_context=multiprocessing.get_context("fork"))`.
-4. `out = Scheduler(plan.prerequisites, slots, policy).run(
-       lambda i: pool.submit(_worker_run, i), emitter.add)`.
+4. Launch an overlay barrier through the parent executor and submit every
+   other ready action to the pool. The scheduler's completion callback records
+   the outcome and releases the next ready segment.
 5. `emitter.close()`; return `RunResult(out, min(failed) if failed else None)`.
 
 The worker must be a module-level function (it is pickled by name):

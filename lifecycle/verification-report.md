@@ -365,15 +365,18 @@ identical observations, and a fresh plan over the completed work tree selects
 the same action set as one over the serial work tree (S1 at the executor
 level). The full prototype suite is 89 tests.
 
-Overlay is covered by simulation rather than execution. A scheduler-level
-simulation feeds synthetic overlay footprints through the real prerequisite
-tracker and checks that overlay-touching actions never run at the same time; a
-negative control without those edges shows the check can fail. The real slot
-executor runs an overlay-touching plan serially in the parent execution
-context, because the overlay manager keeps mount and layer state in the parent
-process; organize-to-overlay therefore executes correctly, but not through the
-pool. Overlay mounts do work inside a user namespace on this host
-(`unshare -r -m`), which is the path to running it in workers later.
+Overlay is covered by simulation rather than unrestricted execution. A
+scheduler-level simulation feeds synthetic overlay footprints through the real
+prerequisite tracker and checks that overlay-touching actions never run at the
+same time; a negative control without those edges shows the check can fail.
+The prototype slot executor runs any plan containing an overlay action wholly
+serially in the parent execution context. Current craft-parts instead runs
+overlay-touching actions synchronously in the parent as barriers: all earlier
+actions complete before a barrier and later actions wait for it, while
+independent non-overlay segments may use worker processes. This keeps the
+overlay manager's mount, layer state, and teardown bookkeeping parent-owned.
+Overlay mounts do work inside a user namespace on this host (`unshare -r -m`),
+but the real craft-parts overlay coverage remains environment-dependent.
 
 The footprint audit (`verify/audit.py`, now with `--pool N`) was also run
 through the slot executor. It traces every file-system call of the real
@@ -390,8 +393,8 @@ attribution:
 The violator deliberately reads another part's install directory without
 declaring a dependency; both modes must flag it. The serial dump-chain run is
 the one whose `RERUN` cleaning touches the overlay resource; the
-parent-context fallback executes it at concurrency 1, so it no longer
-contributes to the parallel maximum.
+parent-context execution of the overlay action is a barrier; the non-overlay
+actions in the surrounding segments still contribute to the parallel maximum.
 
 Commands:
 
@@ -416,9 +419,9 @@ declared footprints, apart from the deliberate violator.
 
 **What it does not establish:**
 
-- only the nil and dump plugins, with no overlay, stage or build packages,
-  partitions, or callbacks; other plugins and real-world scriptlets are
-  unchecked (the overlay-touching run is skipped in pool mode);
+- only the nil and dump plugins, with no real overlay execution, stage or
+  build packages, partitions, or callbacks; other plugins and real-world
+  scriptlets are unchecked;
 - the failure comparison is prefix-only: entries left by actions after the
   failure are ignored, and interruption (`SIGKILL`) is not modelled (M1);
 - slot isolation is shown by agreement on these scenarios, not proved, and
@@ -430,16 +433,17 @@ declared footprints, apart from the deliberate violator.
 ### 7.1 Phase 3 in craft-parts
 
 Phase 3 ports the opt-in execution boundary into craft-parts. The committed
-baseline is `craft-parts@67acd637` on `main`; the Phase 3 changes were verified
-in the unstaged working tree on that branch. They add:
+baseline is `craft-parts@67acd637` on `main`; subsequent overlay barrier
+behavior is recorded in `craft-parts@b293429d`. The Phase 3 changes were
+verified in the working tree on that branch. They add:
 
 - `LifecycleManager.action_executor(slots=N)`, with the existing serial path
   unchanged by default;
 - plan metadata plumbing for prerequisites and footprints;
 - exact object-identity validation against the most recent plan, raising
   `ParallelExecutionError` for a different action list;
-- serial parent-context fallback for overlay-touching plans and a warning plus
-  serial fallback when `fork` is unavailable;
+- parent-context barrier execution for overlay-touching actions, plus a
+  serial fallback with a warning when `fork` is unavailable;
 - the `craft-parts` CLI `--slots N` option; and
 - ordered output replay from captured worker logs.
 
@@ -469,13 +473,16 @@ coverage.
 The broader lifecycle and executor run passed **606 tests**, with 12 overlay
 tests unable to mount `fuse-overlayfs` in the test environment (`Operation not
 permitted`). Those failures are environmental and do not exercise the new
-parallel path. Overlay behavior for Phase 3 is covered by unit tests of the
-parent-context fallback; real overlay execution remains unverified here.
+parallel path. Phase 3 unit tests cover parent-context barrier execution, and
+the latest craft-parts overlay integration coverage records the barrier and
+concurrent non-overlay segments in commit `b293429d`; unrestricted real
+overlay execution remains environment-dependent here.
 
 The Phase 3 result is therefore bounded: the public opt-in API, plan guard,
-platform and overlay fallbacks, CLI plumbing, and one real parallel lifecycle
-scenario are checked. Apt, source-cache, callback, and broader plugin hazards
-remain Phase 4 work, and the model-to-runtime conformance gap remains open.
+platform fallback, overlay parent barriers, CLI plumbing, and one real
+parallel lifecycle scenario are checked. Apt, source-cache, callback, and
+broader plugin hazards remain Phase 4 work, and the model-to-runtime
+conformance gap remains open.
 
 ### Where we are, in plain terms
 

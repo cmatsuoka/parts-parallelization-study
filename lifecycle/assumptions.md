@@ -268,12 +268,15 @@ Parallelism doesn't make this worse, as long as the footprints hold.
   plans with prior state and `REAPPLY`, build slices, stage packages, and
   plugins other than nil and dump. The prototype now runs multi-partition and
   incremental `RERUN` differential scenarios and simulates overlay serialization
-  at the scheduler level (with a negative control); real overlay execution
-  through the pool still needs overlay actions to run where the in-memory
-  overlay state is consistent. All scenarios have at most 6 parts.
+  at the scheduler level (with a negative control). Current craft-parts runs
+  overlay-touching actions as serial barriers in the parent, allowing
+  independent non-overlay segments between barriers to use worker processes;
+  real overlay coverage remains environment-dependent. All scenarios have at
+  most 6 parts.
   *Current scope:*
-  overlays are deferred — both cases will have to be covered later because applications
-  differ — and partitions are assumed always enabled, so a single execution flow is
+  overlays remain limited by the parent-barrier implementation and environment
+  coverage, while the formal model treats `overlay` as an exclusive resource;
+  partitions are assumed always enabled, so a single execution flow is
   modelled; the coarse `stage`/`prime` resource is the union over the per-partition
   trees, which is sound but conservative.
 - **M3, generality.** TLC checks concrete plans. The general theorem

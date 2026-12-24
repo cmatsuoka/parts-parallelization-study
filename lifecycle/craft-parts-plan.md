@@ -80,10 +80,12 @@ Overlay-heavy integration tests remain environment-dependent where
   `slots > 1` logs a warning and executes serially. macOS has `fork` but it is
   documented as unsafe with some libraries; keep the experimental gate and
   document it.
-- **Overlay is out of scope.** The overlay manager keeps mount and layer state
-  in the parent process. If the plan contains an `OVERLAY` step or any action
-  whose footprint touches `overlay`, `slots > 1` falls back to serial with a
-  warning. The serial path still covers it.
+- **Overlay has serial parent barriers.** The overlay manager keeps mount and
+  layer state in the parent process. If an action's footprint touches
+  `overlay`, that action runs synchronously in the parent, after all earlier
+  actions and before any later action. Independent non-overlay actions in the
+  segments between overlay barriers may still run in worker processes. The
+  serial ownership is a correctness decision, not a whole-plan fallback.
 - **Plan once.** The plan order is not deterministic across processes, so the
   executor must use the prerequisites recorded for the exact plan it executes,
   and refuse to run a different action list.
@@ -150,8 +152,10 @@ with lcm.action_executor(slots=3) as ctx:
 - The action list must be exactly the last plan (same objects, same order).
   Otherwise raise `ParallelExecutionError`; silently executing a different
   list would pair actions with the wrong prerequisites.
-- The fallbacks of §0.4 (no `fork`, overlay touched) log a warning and run the
-  plan serially through the existing executor loop.
+- If `fork` is unavailable, the plan logs a warning and runs serially through
+  the existing executor loop. Overlay-touching actions instead use the parent
+  barrier schedule from §5; they do not force independent segments to run
+  serially.
 - The `craft-parts` CLI (`craft_parts/main.py`) gets a `--slots N` option so
   the feature can be exercised by hand; default 1.
 
@@ -291,7 +295,7 @@ without changing the serial path.
    log directory are inherited globals set before the pool is created.
 3. Port the unit tests from `prototype/tests/test_slot_executor.py`, including
    the one-slot serial trace, the `any` policy, failure limit and drain, emitter
-   order and cutoff, and overlay refusal.
+   order and cutoff, and overlay barrier scheduling.
 
 **Acceptance**
 
@@ -311,13 +315,14 @@ defaults unchanged.
    plan's prerequisites/footprints into `ExecutionContext`.
 2. Route `ExecutionContext.execute(list, slots > 1)` to `SlotExecutor`;
    validate that the list is the last plan.
-3. Implement the guards: `fork` availability, overlay-touching plans, and the
+3. Implement the guards: `fork` availability, overlay parent barriers, and the
    warning messages. Add a `ParallelExecutionError` in `craft_parts/errors.py`.
 4. Add `--slots` to the CLI.
 5. Tests:
    - default and `slots=1` behave exactly as before (existing tests unchanged);
    - a mismatched action list raises;
-   - an overlay-touching plan falls back to serial;
+   - overlay-touching actions execute as parent barriers while independent
+     non-overlay segments retain parallelism;
    - on a platform without `fork` the fallback is used (monkeypatched).
 6. Integration test on a two-part nil project: `slots=3` gives the same work
    tree, state files and output as `slots=1`, and the scheduler trace shows
@@ -370,26 +375,29 @@ defaults unchanged.
 - The chosen callback and cache policies are enforced by tests.
 - The limits are listed in the docs.
 
-### Overlay execution (deferred)
+### Overlay execution
 
 The overlay mount itself is visible to every worker (same mount namespace),
 but the overlay manager's layer stack, hashes and teardown bookkeeping are
-in-memory and per process. Two options to evaluate before enabling overlay
-plans:
+in-memory and owned by the parent. The chosen design is:
 
 - **Parent-side execution.** Overlay-touching actions run synchronously in
-  the parent, which owns the overlay manager, while the pool runs everything
-  else. The parent's state stays authoritative, including for the epilogue
+  the parent, which owns the overlay manager, while the pool runs independent
+  non-overlay actions in the segments between them. Every overlay action is a
+  barrier: all earlier actions complete before it and all later actions wait
+  for it. The parent's state stays authoritative, including for epilogue
   teardown.
-- **Per-overlay affinity.** Every overlay-touching action is pinned to one
-  dedicated worker. This keeps the filesystem consistent, but the parent's
-  overlay state goes stale, which matters for teardown.
+- **Per-overlay affinity is rejected.** Pinning overlay-touching actions to a
+  dedicated worker would leave the parent's overlay state stale and could
+  compromise layer hashes, mount bookkeeping, and teardown.
 
-Decision criteria: exactly one process must own the overlay state for the
-whole plan, and the model already treats overlay as an exclusive resource, so
-either option keeps the modelled schedules valid as long as overlay-touching
-actions stay serialized. Real tests can run in a user namespace
-(`unshare -r -m`), where overlay mounts work without root.
+The executor computes effective prerequisites by adding every earlier action
+as a prerequisite of each overlay barrier, then adding each barrier as a
+prerequisite of every later action. The scheduler launches barrier actions in
+the parent and other actions in the process pool. This preserves the model's
+exclusive `overlay` resource while allowing independent non-overlay segments
+to overlap. Real tests can run in a user namespace (`unshare -r -m`), where
+overlay mounts work without root.
 
 ---
 
