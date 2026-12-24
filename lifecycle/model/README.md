@@ -10,8 +10,8 @@ Three TLA+ models, all checkable with TLC.
 | [`slot_conformance.py`](slot_conformance.py) | Generates `SlotCore` instances from the real sequencer's plans and the prototype prerequisite algorithm, and runs TLC over them. |
 | [`CurrentLifecycle.tla`](CurrentLifecycle.tla) | A *faithful* model of the craft-parts **planner as implemented today**, conformance-tested against the real `craft_parts` sequencer. This is the discovery artefact the lifecycle DSL's vocabulary is derived from. |
 | [`apalache/`](apalache/) | An inductive invariant for the general theorem's shape, checked with Apalache for one plan, with a negative control and a TLC cross-check of the transcription. |
-| [`tlaps/`](tlaps/SlotCoreProof.tla) | The general theorem over `SlotCore` in TLAPS: 492 state-level obligations, including the prerequisite-sufficiency bridge, are checked; only the final temporal assembly step is omitted. |
-| [`TemporalBridge.tla`](TemporalBridge.tla) | A finite TLC check of the temporal consequence for the hand-written overlay plan; it does not close the parametric TLAPS temporal gap. |
+| [`tlaps/`](tlaps/SlotCoreProof.tla) | Parametric executor safety and drain failure proofs, equation-level transcription bridges, sparse prerequisite conditions, and progress lemmas. Eventual termination and implementation refinement remain open. |
+| [`TemporalBridge.tla`](TemporalBridge.tla) | A finite TLC check of the concrete temporal consequence for the hand-written overlay plan, complementary to the parametric TLAPS proof. |
 
 ---
 
@@ -408,9 +408,9 @@ overlay plan with `TemporalBridgeOverlay.cfg`. The auxiliary
 `Spec => []BridgeGood` property is an invariant check, where
 `BridgeGood == TypeOK /\\ QuiescentConverges`; it is not an independent proof
 of the temporal induction rule. TLC checks the complete finite state graph:
-75 distinct states, no errors. This is a finite-instance temporal check; it
-does not prove the arbitrary-plan `Main <1>4` obligation in
-`tlaps/SlotCoreProof.tla`.
+75 distinct states, no errors. This is a finite-instance temporal check; the
+arbitrary-plan theorem is proved separately as `Main` in
+`tlaps/SlotCoreProof.tla` (§5).
 The action-shaped `StepBridge` is retained as an explicit review formula;
 TLC checks its effect through the combined temporal property rather than as a
 standalone `[]StepBridge` property.
@@ -430,14 +430,54 @@ fixed plan of `apalache/`. TLAPS is installed outside the repository, in
 
 `tlapm` rejects `RECURSIVE` operator definitions, so the module uses the
 non-recursive `AFold` (as `apalache/SlotInductive.tla` does) and a
-closure-form `Sufficient`. The last-writer lemmas, `NoConflictRunning`, the
-`Finish` preservation `FinishMain`, the initialization `Init => AJ`, the
+closure-form `Sufficient`. The proof model includes `Fails`, `failed`,
+`Limit` and `Terminated`, so failed actions under the drain policy are a
+case of `Finish`, not omitted. The last-writer lemmas, `NoConflictRunning`,
+the `Finish` preservation `FinishMain`, the initialization `Init => AJ`, the
 inductive step `AJ /\ [Next]_vars => AJ'` (through `StartPreserves`,
-`FinishPreserves` and `NextPreserves`), and `AJ => QConv` are checked — 492
-obligations, all proved. The `DirectConflictPrereqsSufficient` lemma also
+`FinishPreserves` and `NextPreserves`), `AJ => QConv`, and the final temporal
+assembly `Main <1>4` deriving `Spec => []QConv` are checked — 1004
+obligations, all proved, so `Main` is obtained for arbitrary plans under
+`Sufficient` and the module assumptions `PlanRes`, `Fails \subseteq 1..N`
+and `PrereqBackward`. The `DirectConflictPrereqsSufficient` lemma also
 connects direct conflict prerequisites to the closed-set `Sufficient`
-hypothesis. Only the final temporal assembly `Main <1>4`,
-deriving `Spec => []QConv` from initialization, preservation and
-consequence, is omitted, so the theorem is not yet obtained. Status and the
-practical notes for continuing:
-[../verification-report.md §5.1](../verification-report.md#51-tlaps-the-parametric-proof-module-in-progress).
+hypothesis. The failure lemmas (`LimitEmpty`, `LimitMembership`, `LimitNat`,
+`LimitGeMinFails`, `NoFailureComplete`, `TerminatedFailureNonempty`,
+`TerminatedFailurePrefix`, `TerminatedFailureLimit`) feed
+`FailureConsequence`, and `FailureMain` derives
+`Spec => [](SameFailure /\ Converges)` with the `PTL` backend; a failed action
+still writes nothing, so M1 partial writes remain outside the model. The
+final steps are discharged with `PTL`, stating `Main` as
+`ASSUME Sufficient PROVE Spec => []QConv` and `FailureMain` as
+`ASSUME Sufficient PROVE Spec => [](SameFailure /\ Converges)`. Status and
+the practical notes for continuing:
+[../verification-report.md §5.1](../verification-report.md#51-tlaps-the-parametric-proof-module).
+
+Four companion modules add general proofs, independently checked with
+`../tools/tlapm --strict --nofp --threads 4` and their paths below:
+
+- [`TranscriptionProof.tla`](tlaps/TranscriptionProof.tla): 194 obligations;
+  an ancestor function satisfying the recursive equations gives an
+  ancestor-based sufficiency condition equivalent to `Sufficient`, and the
+  ancestor condition implies the safety and failure-safety theorems.
+- [`FoldProof.tla`](tlaps/FoldProof.tla): 155 obligations; a function satisfying
+  the serial fold equations exists, and any such function agrees at `N` with
+  the projection of `AFold` to the partial read maps used by `SlotCore`. The proof module uses
+  total read maps, so the two representations are not literally identical.
+  The projected-state theorem connects the fold equations to the result of a
+  terminating failure-free execution in the proof model.
+- [`PlannerProof.tla`](tlaps/PlannerProof.tla): 145 obligations; sparse
+  last-writer/readers-since-write edge conditions imply `Sufficient` and the
+  safety theorems. This does not prove that the Python tracker produces those
+  edges.
+- [`ProgressProof.tla`](tlaps/ProgressProof.tla): 143 obligations; every
+  `Next` transition decreases a natural-number rank under `AJ`, and a
+  nonterminal reachable state enables `Next`. Every `Next` changes the state,
+  even without `AJ`. This is not a proof of eventual
+  termination: fairness and nonstuttering enabledness still need a temporal
+  argument.
+
+The first two bridges are stated against equations, not an import of the
+recursive operators or a refinement between the two transition systems.
+The proof module also omits `SlotCore`'s slot and policy guards; relating the
+systems directly remains open.

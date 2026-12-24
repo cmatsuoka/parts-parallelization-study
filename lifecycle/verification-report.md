@@ -276,30 +276,32 @@ of both hand plans (244 states without overlay, 404 with).
 it implies convergence for runs of any length, not just those TLC explored.
 That is the shape of the general proof, mechanized for a few instances.
 
-**What it does not establish:** the general theorem. `N` and the plan are
-constants in an Apalache check, so these are still instances. A parametric
-proof needs TLAPS (or a hand proof) over `SlotCore`; the TLAPS module now
-exists and its supporting lemmas are checked, but the theorem itself is still
-unproved (§5.1).
+**What it does not establish:** the general theorem by itself. `N` and the
+plan are constants in an Apalache check, so these are still instances; the
+parametric safety theorem over a `SlotCore` transcription is proved separately
+with TLAPS (§5.1).
 
-### 5.1 TLAPS: the parametric proof module (in progress)
+### 5.1 TLAPS: the parametric proof module
 
 [model/tlaps/SlotCoreProof.tla](model/tlaps/SlotCoreProof.tla) carries the
-invariant to TLAPS over `SlotCore` itself: the plan parameters (`N`, `Res`,
+invariant to TLAPS over a transcription of `SlotCore`: the plan parameters (`N`, `Res`,
 `Reads`, `Writes`, `Prereq`) are free constants, not one fixed instance. Two
 transcriptions were forced by the tool: `tlapm` rejects `RECURSIVE` operator
 definitions (reproduced with a minimal `F(n) == IF n = 0 THEN 0 ELSE F(n-1)`),
 so the serial baseline is the non-recursive last-writer form `AFold` and
 `Sufficient` is restated as "every prerequisite-closed set containing `i`
-contains each earlier action that conflicts with `i`". The equivalence of
-`AFold` with `Fold` on concrete plans is the TLC-checked transcription of
-[model/apalache/](model/apalache/README.md). The proof also assumes
-`PlanRes`: every action's footprints are subsets of `Res`.
+contains each earlier action that conflicts with `i`". Their equation-level
+bridges are proved in companion modules below. The module assumptions are
+`PlanRes` (every action's footprints are subsets of `Res`),
+`Fails \subseteq 1..N`, and `PrereqBackward` (every prerequisite has a lower
+plan index). The transition system includes failed actions, `failed`,
+`Limit`, and `Terminated` with the drain policy; a failed action writes
+nothing, so M1 partial writes are still outside this model.
 
-Checked with `../tools/tlapm` (all obligations proved, except those marked
-omitted):
+Checked with `../tools/tlapm` (all obligations proved):
 
-- `MaxExists` / `MaxProperties`: a nonempty subset of `0..N` has a maximum,
+- `MaxExists` / `MaxProperties` and `MinExists` / `MinProperties`: a
+  nonempty subset of `0..N` has a maximum and a minimum,
   by induction over `N` (`NatInduction`);
 - the last-writer lemmas `LWRange`, `LWMembership`, `LWEmpty`, `LWStable`,
   `LWFinish` and `LWOther`;
@@ -313,24 +315,59 @@ omitted):
   `AJ /\ [Next]_vars => AJ'` for an arbitrary plan, covering the `Start` and
   `Finish` step cases and the stuttering case;
 - `Main <1>3`: `AJ => QConv`;
+- `Main <1>4`: the final temporal assembly deriving `Spec => []QConv` from
+  initialization, preservation and consequence with the `PTL` backend;
+- `LimitEmpty`, `LimitMembership`, `LimitNat`, `LimitGeMinFails`,
+  `NoFailureComplete`, `TerminatedFailureNonempty`,
+  `TerminatedFailurePrefix`, `TerminatedFailureLimit` and
+  `FailureConsequence`: the drain policy reports the serial first failure,
+  completes the prefix before it, and a terminated failure-free run completes
+  every action;
+- `FailureMain <1>3`: `AJ => SameFailure /\ Converges`;
+- `FailureMain <1>4`: the temporal assembly deriving
+  `Spec => [](SameFailure /\ Converges)` with the `PTL` backend;
 - `DirectConflictPrereqsSufficient`: direct prerequisites for every earlier
    conflicting action imply the transitive prerequisite-closure hypothesis
    `Sufficient` used by the invariant proof.
 
-The current run reports **492 obligations proved** with
-`../tools/tlapm --nofp lifecycle/model/tlaps/SlotCoreProof.tla` (the earlier
-state of this section reported 483, before the direct-prerequisite bridge was
-added). The `-C` Isabelle run also checks those 492 state-level obligations.
+The current run reports **1004 obligations proved** with
+`../tools/tlapm --nofp lifecycle/model/tlaps/SlotCoreProof.tla`.
 
-Omitted: `Main <1>4`, the final temporal step that derives `Spec => []QConv` from
-initialization, preservation and consequence. The theorem `Main` is therefore
-**not yet proved**, and M3 in
-[assumptions.md](assumptions.md) stays open; what changed is that every
-propositional ingredient the assembly decomposes into, including the
-concrete-to-abstract prerequisite bridge, is now machine-checked for arbitrary
-plans, and only the standard temporal step remains.
+The theorems `Main` and `FailureMain` are therefore **proved** for arbitrary
+plans under the module assumptions `PlanRes`, `Fails \subseteq 1..N`,
+`PrereqBackward`, and the hypothesis `Sufficient`:
 
-Four behaviours of this `tlapm` build are worth knowing when continuing:
+```tla
+THEOREM Main == ASSUME Sufficient PROVE Spec => []QConv
+THEOREM FailureMain ==
+  ASSUME Sufficient
+  PROVE Spec => [](SameFailure /\ Converges)
+```
+
+`Main` covers the failure transitions of the proof model; `FailureMain` adds
+the conditional drain failure contract. These are safety properties, not a
+proof that execution eventually terminates.
+
+Four companion modules were independently checked with `--strict --nofp
+--threads 4` (from the repository root, prefix each path with
+`../tools/tlapm --strict --nofp --threads 4`):
+
+| Module | Proved obligations | What is proved |
+|---|---:|---|
+| `lifecycle/model/tlaps/TranscriptionProof.tla` | 194 | For any ancestor function satisfying the recursive equations, ancestor-based sufficiency is equivalent to closure-form `Sufficient` and implies the safety and failure-safety theorems. |
+| `lifecycle/model/tlaps/FoldProof.tla` | 155 | A function satisfying the serial fold equations exists, and any such function's value at `N` equals the projection of `AFold` onto SlotCore's partial read maps; a terminating failure-free proof-model execution has that projected serial result. |
+| `lifecycle/model/tlaps/PlannerProof.tla` | 145 | Sparse conflict edges, including the stated last-writer/readers-since-write condition, imply `Sufficient` and the safety theorems. |
+| `lifecycle/model/tlaps/ProgressProof.tla` | 143 | Under `AJ`, `Next` decreases a natural-number rank and stuttering does not increase it; every `Next` changes the state, and `ProgressSafety` establishes that a nonterminal reachable state enables `Next`. |
+
+The equation-level bridges do not import the recursive operators directly or
+establish a transition-system refinement. The proof module uses total read maps
+where `SlotCore` uses partial ones, and omits the slot-count and policy guards.
+Nor does `PlannerProof` prove that the Python tracker produces the specified
+edges. Finally, no temporal termination theorem or fairness result has been
+proved: `Spec` permits stuttering forever. M1 partial failure writes, M2
+coverage and the planner/executor join M4 also remain open.
+
+Six behaviours of this `tlapm` build are worth knowing when continuing:
 
 1. `RECURSIVE` definitions are rejected, so recursive helpers must be given
    non-recursive characterizations.
@@ -338,7 +375,7 @@ Four behaviours of this `tlapm` build are worth knowing when continuing:
    provers when the step is cited by name.
 3. Handing the whole invariant `AJ` to a prover at once makes Z3 and Isabelle
    diverge, even on goals like `val' \in [Res -> 0..N]`; splitting `AJ` into
-   named conjuncts (`AJ1`..`AJ8`) and proving each with small intermediate
+   named conjuncts (`AJ1`..`AJ12`) and proving each with small intermediate
    steps avoids it.
 4. Primed goals and `EXCEPT` applications need their supporting definitions
    and typing facts in the `DEF` list: without `TypeOK` a primed conjunct
@@ -347,21 +384,29 @@ Four behaviours of this `tlapm` build are worth knowing when continuing:
    applying a resource-indexed comprehension needs `PlanRes`. Naming `Isa` in
    a `BY` restricts the step to Isabelle, which can be too slow for these
    goals.
+5. For the final temporal step, `PTL` accepts the induction directly when
+   `Main` is stated as `ASSUME Sufficient PROVE Spec => []QConv` and the QED
+   step cites `InitAJ`, `NextPreserves`, `AJ => QConv` and `PTL`; leaving
+   `Sufficient` as an outer implication in the theorem goal was rejected.
+   `FailureMain` uses the same shape with the failure consequence.
+6. Interval membership in arithmetic goals is not itself a `Nat` fact for the
+   SMT backends: a step such as `p \in 1..(m-1)` implies `p < m` only once
+   the step supplying `m \in Idx` (with `DEF Idx`) or another `Nat` bound is
+   cited in the same `BY`.
 
-The remaining temporal gap was tested independently with both temporal
-backends available in this toolchain. LS4 via `PTL` and Isabelle via `Isa`
-both rejected the abstract bridge obligations
-`Init /\ [][Next]_vars => []AJ` and `[]AJ => []QConv`; the helper lemmas were
-removed rather than treating the obsolete `RuleINV1` or
-`RuleInvImplication` library declarations as proof. The library itself marks
-those rules obsolete and unsound for current TLAPS temporal semantics. The
-next proof task is therefore a separately checked temporal-induction artifact
-or a concrete temporal decomposition, not more slot-level invariant lemmas.
+Earlier attempts tested the abstract bridge obligations
+`Init /\ [][Next]_vars => []AJ` and `[]AJ => []QConv`; LS4 via `PTL` and
+Isabelle via `Isa` rejected those, and the helper lemmas were removed rather
+than relying on the obsolete `RuleINV1` or `RuleInvImplication` library
+declarations, which the library itself marks unsound for current TLAPS
+temporal semantics. The completed proof keeps those lemmas out and discharges
+`Main <1>4` directly with `PTL` from the three checked state-level
+implications.
 
 ### 5.2 Concrete temporal bridge
 
-To separate the remaining temporal issue from the completed state-level
-reasoning, `model/TemporalBridge.tla` checks the finite overlay instance with
+As an independent finite check of the temporal consequence,
+`model/TemporalBridge.tla` checks the concrete overlay instance with
 `model/TemporalBridgeOverlay.cfg`. It defines `BridgeGood == TypeOK /\\
 QuiescentConverges` and checks these temporal properties:
 
@@ -380,16 +425,15 @@ java -cp /path/to/tla2tools.jar tlc2.TLC -workers auto \
 Result: **No error**, with 75 distinct states and complete state-graph
 exploration. The first property is an invariant check, and the direct second
 property checks the concrete temporal consequence for the footprint-mode
-overlay plan. This does not close the parametric TLAPS gap:
-`Main <1>4` remains omitted, and the named `InitBridge` and `StepBridge`
-operators in the artifact are explanatory induction ingredients rather than
-independent parametric theorem proofs. The second property
-(`Spec => []QuiescentConverges`) is a consequence of the first and is not
-counted as a separate proof, because `BridgeGood` already contains
-`QuiescentConverges`. An attempted separate TLC property for
+overlay plan. The parametric theorem is proved separately by `Main` in TLAPS
+(§5.1); the named `InitBridge` and `StepBridge` operators in this artifact are
+explanatory induction ingredients rather than independent parametric theorem
+proofs. The second property (`Spec => []QuiescentConverges`) is a consequence
+of the first and is not counted as a separate proof, because `BridgeGood`
+already contains `QuiescentConverges`. An attempted separate TLC property for
 `[]StepBridge` was rejected because TLC does not support `[]` over action
-formulas; the combined properties are the valid concrete checks of
-all reachable transitions.
+formulas; the combined properties are valid concrete checks of all reachable
+transitions.
 
 ## 6. Feasibility assessment
 
@@ -403,11 +447,12 @@ is reproduced exactly at `N = 1`. The obstacles are known and bounded:
   `STAGE` fence the surrounding `BUILD`s. On the sample plans the weighted
   speedup bound is 1.49x; the opt-in `strict-deps` and `per-part-prime` tiers
   raise it to 1.58x and 1.65x but change what a build can see.
-- The remaining risk is the model-to-reality gap, not the algorithm: slot
-   isolation (A2), apt and shared caches (A3), callbacks (A4), determinism (A5),
-   partial writes on failure (M1), coverage (M2), the general theorem (M3), the
-   planner/executor model join (M4), the still-limited craft-parts integration
-   coverage (M5), and enforcement of the opt-in tiers (M6).
+- Remaining formal gaps include eventual termination, tracker correspondence,
+  and transition-system refinement (§5.1). The model-to-reality gap also
+  includes slot isolation (A2), apt and shared caches (A3), callbacks (A4),
+  determinism (A5), partial writes on failure (M1), coverage (M2), the
+  planner/executor model join (M4), limited craft-parts integration coverage
+  (M5), and enforcement of the opt-in tiers (M6).
 
 ## 7. Slot executor prototype
 
@@ -567,10 +612,10 @@ What we have so far:
 
 - A mathematical model of the parallel executor shows that any schedule that
   respects the dependencies ends in the same state as running one action at a
-  time. The argument is machine-checked on small plans, the key invariant has
-  been machine-checked for one plan, and a TLAPS proof module now
-  machine-checks the invariant assembly over arbitrary plans - only the final
-  temporal step of that parametric proof is still open (§5.1).
+  time. The argument is machine-checked on small plans, the key invariant is
+  Apalache-checked for concrete plans, and a TLAPS proof module now
+  machine-checks the general theorem over arbitrary plans under `Sufficient`
+  and `PlanRes` (§5.1).
 - A separate model of today's lifecycle has been checked against the real
   planner.
 - The prototype and the first craft-parts integration execute real projects
@@ -582,23 +627,26 @@ What we have so far:
   found nothing the declared design did not cover, except the deliberately
   broken test project, which it is supposed to catch.
 
-What is still missing: a full formal proof of the general argument, a formal
-link between the planner model and the executor model, coverage of the rest
-of craft-parts (overlay, packages, partitions, other plugins), and the Phase 4
-shared-state safeguards. The slot executor is now integrated behind an opt-in
-API, but the evidence is still narrow. The honest summary is "no difference
-observed in the cases tested so far", not "proved impossible to differ".
+What is still missing: a formal link between the planner model and the
+executor model, coverage of the rest of craft-parts (overlay, packages,
+partitions, other plugins), the remaining model assumptions such as failure
+partial writes (M1), termination and the equation-level-to-system refinement
+gap described in §5.1, and the Phase 4 shared-state safeguards. The slot executor is now integrated
+behind an opt-in API, but the evidence is still narrow. The honest summary is
+"no difference observed in the cases tested so far", not "proved impossible
+to differ".
 
 ## 8. Next steps
 
 1. **Extend the craft-parts integration evidence** beyond the Phase 3
    two-part nil-plugin scenario, including differential tests for more
    lifecycle steps and failure cases (A2, M1, M5).
-2. **Finish the TLAPS assembly** for the general theorem over `SlotCore`:
-   the final temporal step `Spec => []QConv` (`Main <1>4`) in
-   [model/tlaps/SlotCoreProof.tla](model/tlaps/SlotCoreProof.tla), now that
-   initialization, preservation and consequence are checked (§5.1). Extend the
-   Apalache instances (overlay, failures, more plans) in the meantime.
+2. **Extend the formal models beyond the current `SlotCore`**:
+   model partial writes on failure (M1), prove eventual termination under
+   explicit fairness, and connect the equation-level transcription and
+   tracker edge proofs to the original transition system and planner. Extend
+   the Apalache instances to more plans. The conditional drain failure
+   contract is proved in TLAPS as `FailureMain`.
 3. **Model the two-phase `CommitPrereq` edges** (§8.9.3) if the manifest-based
    collision check or other atomically published resources are wanted.
 4. **Join the planner model and the executor model** (M4) so "same result" is

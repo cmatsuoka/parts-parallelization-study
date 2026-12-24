@@ -180,7 +180,7 @@ tooling can be fetched and pinned.
 | Layer-5 conformance against the Python implementation | Not started |
 | Every TLC result re-run from the current tree | **Done** (2026-12-22) — [verification-report.md §3](verification-report.md#3-checks-re-run-on-2026-12-22) |
 | Apalache inductive-invariant check of the general theorem's shape | **Done** for base, overlay and failing-action instances, with failing negative controls and a failure-reachability witness — [verification-report.md §5](verification-report.md#5-apalache-an-inductive-invariant-check) |
-| TLAPS proof of the general theorem over `SlotCore` | Started — 492 TLAPS obligations covering the supporting lemmas, `Init => AJ`, inductive preservation `AJ /\ [Next]_vars => AJ'`, `AJ => QConv`, and the direct-prerequisite sufficiency bridge are checked for arbitrary plans; only the final temporal assembly step is omitted — [verification-report.md §5.1](verification-report.md#51-tlaps-the-parametric-proof-module-in-progress) |
+| TLAPS proof of the general theorem and drain failure contract | **Safety proved for a `SlotCore` transcription** — 1004 obligations under `Sufficient`, `PlanRes`, `Fails \subseteq 1..N` and `PrereqBackward`. Companion modules prove equation-level transcription bridges, sparse-edge sufficiency and progress lemmas; eventual termination, tracker correspondence and transition-system refinement remain open — [verification-report.md §5.1](verification-report.md#51-tlaps-the-parametric-proof-module) |
 
 Before any of the modelling work starts, the open questions in
 [parallelization.md §7](parallelization.md#7-open-questions) should be settled — in

@@ -30,7 +30,7 @@ on 2026-12-22 with identical results ([verification-report.md](verification-repo
 | S1 | A parallel run leaves state that the next plan reads the same way | **Verified** for the tested scenarios | [§4](#4-s1-state-file-ordering-and-the-next-plan) |
 | M1 | Failed actions leave partial writes | Open; not modelled; the prototype compares only the serial prefix | [§6](#6-open-problems-in-the-model) |
 | M2 | Coverage: organize-to-overlay, overlay with prior state, `REAPPLY`, build slices, stage packages, callbacks and non-nil plugins | Open | [§6](#6-open-problems-in-the-model) |
-| M3 | The general theorem is not proved; an inductive invariant is Apalache-checked for two plans (with and without a failure) and a TLAPS module checks its supporting lemmas for arbitrary plans | Partly done | [§6](#6-open-problems-in-the-model) |
+| M3 | Parametric safety is proved for a `SlotCore` transcription; progress, recursive equations and sparse edges have supporting proofs | **Partly verified**: termination and system refinement remain open | [§6](#6-open-problems-in-the-model) |
 | M4 | The planner model and the executor model aren't joined | Open | [§6](#6-open-problems-in-the-model) |
 | M5 | No slot executor in craft-parts; speedups use assumed weights | Prototype exists; not integrated | [§6](#6-open-problems-in-the-model) |
 | M6 | The opt-in tiers rely on an enforcement mechanism that doesn't exist | Open | [§6](#6-open-problems-in-the-model) |
@@ -257,8 +257,9 @@ Parallelism doesn't make this worse, as long as the footprints hold.
 ## 6. Open problems in the model
 
 - **M1, partial writes on failure.** In `SlotCore`, a failed action writes nothing.
-  In reality, a failed `STAGE` can leave a partly migrated tree. `SameFailure` checks
-  the reported error and what completed before it, not the state left on disk.
+  In reality, a failed `STAGE` can leave a partly migrated tree. `SameFailure`
+  (proved for that no-write failure model as `FailureMain`) checks the reported
+  error and what completed before it, not the state left on disk.
   Interrupting the process (SIGKILL) isn't modelled. The prototype's failure
   scenario compares only the serial prefix: the failure record, the serial run's
   tree entries, and the state files of actions before the failing one. Tree or
@@ -279,31 +280,39 @@ Parallelism doesn't make this worse, as long as the footprints hold.
   partitions are assumed always enabled, so a single execution flow is
   modelled; the coarse `stage`/`prime` resource is the union over the per-partition
   trees, which is sound but conservative.
-- **M3, generality.** TLC checks concrete plans. The general theorem
+- **M3, generality.** The general theorem
   ([parallelization.md §8.7.2](parallelization.md#872-the-general-theorem)) is
-  not proved. What exists now is an inductive invariant, `AJ`, that Apalache
-  proves for a few concrete plans - a base plan, an overlay plan, and a
-  failing action: `Init => AJ`, `AJ /\ Next => AJ'` and
-  `AJ => QuiescentConverges`, with sequencer-only-edges negative controls that
-  violate it, a reachability witness for the failure, and a separate check
-  that `Sufficient` holds, so the checks are not vacuous
+  now proved with TLAPS for arbitrary plans over a `SlotCore` transcription
+  ([model/tlaps/](model/tlaps/),
+  [verification-report.md §5.1](verification-report.md#51-tlaps-the-parametric-proof-module)):
+  under the closure-form `Sufficient` hypothesis and the module assumptions
+  `PlanRes` (`Reads(i), Writes(i) \subseteq Res`), `Fails \subseteq 1..N`
+  and `PrereqBackward`, `Main` derives `Spec => []QConv` over the transition
+  system including failed actions, covering the last-writer and prerequisite
+  lemmas, `NoConflictRunning`, the `Finish` preservation of
+  `<<val, rf>> = AFold(done)`, `Init => AJ`,
+  `AJ /\ [Next]_vars => AJ'`, `AJ => QConv`, and the final temporal assembly.
+  `FailureMain` derives `Spec => [](SameFailure /\ Converges)`, the drain
+  failure contract of [parallelization.md §8.6](parallelization.md#86-failure-semantics).
+  The `DirectConflictPrereqsSufficient` lemma connects direct conflict
+  prerequisites to `Sufficient`. TLC still checks concrete plans, and
+  Apalache checks an inductive invariant `AJ` for a few concrete plans - a
+  base plan, an overlay plan, and a failing action - with
+  sequencer-only-edges negative controls, a reachability witness for the
+  failure, and a separate check that `Sufficient` holds
   ([model/apalache/](model/apalache/),
   [verification-report.md §5](verification-report.md#5-apalache-an-inductive-invariant-check)).
-  Apalache fixes `N` and the plan as constants, so these are still instances,
-  not the theorem. A parametric TLAPS module now exists
-  ([model/tlaps/](model/tlaps/),
-  [verification-report.md §5.1](verification-report.md#51-tlaps-the-parametric-proof-module-in-progress)):
-  over `SlotCore` with the plan parameters as constants, it machine-checks the
-  last-writer and prerequisite lemmas, `NoConflictRunning`, the `Finish`
-  preservation of `<<val, rf>> = AFold(done)`, and the invariant assembly
-  `Init => AJ` and `AJ /\ [Next]_vars => AJ'`; only the final temporal step
-  deriving `Spec => []QConv` is still omitted, so the theorem is not obtained
-  yet. It also assumes `PlanRes`
-  (`Reads(i), Writes(i) \subseteq Res`), and `tlapm` rejects the recursive
-  `Fold` and `Anc`, so the module uses the non-recursive `AFold` and a
-  closure-form `Sufficient` whose equivalence with the originals is
-  TLC-checked (transcription) or argued, not proved. Generated instances use 3
-  slots; only the hand plans were also checked with unbounded slots.
+  Companion TLAPS modules prove equation-level bridges for the serial fold
+  (with partial read-map projection) and ancestor sufficiency, and show that
+  the stated last-writer/readers-since-write edge condition implies
+  `Sufficient`. Another module proves a decreasing rank and that nonterminal
+  invariant states enable `Next`. The recursive operators are not imported
+  into TLAPS, the transition systems are not connected by a refinement proof,
+  and the actual Python tracker's correspondence to the edge condition is
+  unproved. No eventual termination or fairness theorem is proved. Failed
+  actions still write nothing (M1), and the module assumptions remain.
+  Generated instances use 3 slots; only the hand plans were also checked with
+  unbounded slots.
 - **M4, two models.** `CurrentLifecycle.tla` models the planner and tree contents;
   `SlotCore.tla` models the executor over abstract resources. They aren't joined, so the
   tree-level meaning of "same result" isn't checked for parallel runs.
@@ -323,14 +332,13 @@ Parallelism doesn't make this worse, as long as the footprints hold.
 
 1. Extend the audit to more plugins and to stage packages in an environment where
    apt is available (a container), mapping the cache dirs (A3).
-2. Finish the TLAPS proof over `SlotCore`
-   ([parallelization.md §8.7.2](parallelization.md#872-the-general-theorem)):
-   [model/tlaps/SlotCoreProof.tla](model/tlaps/SlotCoreProof.tla) now checks
-   the supporting lemmas, `Init => AJ` and the inductive step
-   `AJ /\ [Next]_vars => AJ'`, so what remains is the final temporal assembly
-   of `Spec => []QConv` (`Main <1>4`)
-   ([verification-report.md §5.1](verification-report.md#51-tlaps-the-parametric-proof-module-in-progress)).
-   Extend the Apalache instances (overlay, failures, more plans) meanwhile.
+2. Extend the formal models beyond the current `SlotCore`: model partial
+   writes on failure (M1), prove eventual termination with explicit fairness,
+   connect the equation-level bridges and tracker edge condition to the
+   original system and planner, and extend the Apalache instances. The
+   conditional safety theorem and drain failure contract are proved
+   ([model/tlaps/SlotCoreProof.tla](model/tlaps/SlotCoreProof.tla),
+   [verification-report.md §5.1](verification-report.md#51-tlaps-the-parametric-proof-module)).
 3. Run the audit over the craft-parts integration suite in CI (A1 at scale).
 4. Run the audit and conformance scenarios with the slot executor prototype at
    `N > 1`, and integrate the prototype into craft-parts (A2, M5).

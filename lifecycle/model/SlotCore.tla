@@ -108,8 +108,9 @@ Next == \E i \in Idx : Start(i) \/ Finish(i)
 
 \* No stuttering step at termination and no fairness: the configurations
 \* disable TLC's deadlock report and instead check NoStuckState, i.e. that
-\* every state without a successor is a proper termination.  With a finite
-\* plan this gives termination far more cheaply than a liveness check.
+\* every state without a successor is a proper termination.  This is a safety
+\* check, not a liveness proof: Spec permits stuttering forever.  Eventual
+\* termination requires an additional progress assumption and proof.
 Spec == Init /\ [][Next]_vars
 
 (***************************************************************************)

@@ -677,11 +677,12 @@ flight. The model checks the **drain** policy:
 > lowest failing index seen so far. Keep dispatching ready actions with lower indices,
 > and wait for everything in flight. Report the failure with the lowest index.
 
-Checked (`SameFailure`): the drain stops at the serial run's first failure — that
-action has itself failed, and every action the serial run would have completed before
-it has completed. Reporting the lowest-index failure in `failed` therefore reports the
-serial one; the model does not track the reported message, only that the minimal
-failure is among those that failed. The
+Checked by TLC and proved in TLAPS (`SameFailure`, `FailureMain`): the drain
+stops at the serial run's first failure — that action has itself failed, and every
+action the serial run would have completed before it has completed. Reporting the
+lowest-index failure in `failed` therefore reports the serial one; the model does
+not track the reported message, only that the minimal failure is among those that
+failed. The
 remaining difference is that actions *after* the failure point may also have completed,
 because they were already in flight. By `QuiescentConverges`, their outputs are exactly
 what the serial run would produce later, so their step states are valid and a re-run
@@ -850,7 +851,8 @@ Findings:
 
 **The general theorem** (for TLAPS or a paper proof; TLC covers only the concrete
 plans): if `Prereq(i)` contains, up to transitivity, every `j < i` that conflicts with
-`i`, then every execution reaches the fold. *Sketch, by induction on `Finish` events.*
+`i`, then each quiescent state agrees with the fold over the completed actions.
+Termination requires a separate progress argument. *Sketch, by induction on `Finish` events.*
 When `i` starts, every earlier writer of a resource in `R(i)` has finished, because it
 is a prerequisite. No later writer of such a resource has started: it would conflict
 with `i`, so it would have `i` as a prerequisite. So `i` reads exactly what it reads in
@@ -862,11 +864,20 @@ for a few concrete plans (base, overlay, and a failing action), with
 sequencer-only-edges negative controls and a reachability witness for the failure:
 [model/apalache/](model/apalache/) and
 [verification-report.md §5](verification-report.md#5-apalache-an-inductive-invariant-check).
-The parametric theorem over `SlotCore` is still open: a TLAPS module
-([model/tlaps/SlotCoreProof.tla](model/tlaps/SlotCoreProof.tla)) now
-machine-checks the supporting lemmas and the preservation step for arbitrary
-plans, but the inductive-invariant assembly is not finished
-([verification-report.md §5.1](verification-report.md#51-tlaps-the-parametric-proof-module-in-progress)).
+The parametric safety theorem over a `SlotCore` transcription is proved with TLAPS
+([model/tlaps/SlotCoreProof.tla](model/tlaps/SlotCoreProof.tla)): for
+arbitrary plans under the closure-form `Sufficient` hypothesis and the module
+assumptions `PlanRes`, `Fails \subseteq 1..N` and `PrereqBackward`, `Main`
+derives `Spec => []QConv` over the transition system including failed
+actions, and `FailureMain` derives `Spec => [](SameFailure /\ Converges)`,
+the drain failure contract of [§8.6](#86-failure-semantics); this includes
+the supporting lemmas, the invariant assembly and the final temporal steps
+([verification-report.md §5.1](verification-report.md#51-tlaps-the-parametric-proof-module)).
+A failed action still writes nothing in `SlotCore`, so partial writes on
+failure (M1) remain outside the model. Companion proofs establish equation-level
+fold and ancestor bridges, sparse-edge sufficiency, and a decreasing progress
+rank. They do not prove eventual termination, tracker implementation correctness,
+or a refinement between the proof and original transition systems.
 
 #### 8.7.3 What the races would do
 
@@ -1074,8 +1085,8 @@ results. Parts that have such scriptlets must keep the coarse `PRIME` footprint.
 7. For more overlap between steps, decide whether `strict-deps` (§8.9) is wanted as an
    opt-in mode. If it is, model the two-phase edges of §8.9.3 in `SlotCore` before
    relying on manifest-based collision checks.
-8. Carry the Apalache-checked invariant `AJ` ([model/apalache/](model/apalache/)) to a
-   TLAPS proof of the general theorem (§8.7.2) — initialization and the inductive
-   step are checked in `SlotCoreProof.tla`, the final temporal assembly step remains —
-   and extend the Apalache instances to
-   overlay, failures and more plans in the meantime.
+8. ~~Carry the Apalache-checked invariant `AJ` ([model/apalache/](model/apalache/))
+   to a TLAPS proof of the general theorem (§8.7.2).~~ The TLAPS proof is
+   complete in `SlotCoreProof.tla` for arbitrary plans under `Sufficient` and
+   `PlanRes`. Extend the formal models to failure partial writes and the
+   remaining assumptions (M1, two-phase edges) and to more Apalache plans.
