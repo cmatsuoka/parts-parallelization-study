@@ -358,6 +358,34 @@ those rules obsolete and unsound for current TLAPS temporal semantics. The
 next proof task is therefore a separately checked temporal-induction artifact
 or a concrete temporal decomposition, not more slot-level invariant lemmas.
 
+### 5.2 Concrete temporal bridge
+
+To separate the remaining temporal issue from the completed state-level
+reasoning, `model/TemporalBridge.tla` checks the finite overlay instance with
+`model/TemporalBridgeOverlay.cfg`. It defines `BridgeGood == TypeOK /\\
+QuiescentConverges` and checks the temporal property:
+
+```tla
+Spec => []BridgeGood
+```
+
+Command:
+
+```bash
+java -cp /path/to/tla2tools.jar tlc2.TLC -workers auto \
+  -config TemporalBridgeOverlay.cfg TemporalBridge.tla
+```
+
+Result: **No error**, with 75 distinct states and complete state-graph
+exploration. This validates the temporal consequence for the concrete
+footprint-mode overlay plan. It does not close the parametric TLAPS gap:
+`Main <1>4` remains omitted, and the named `InitBridge` and `StepBridge`
+operators in the artifact are explanatory induction ingredients rather than
+independent parametric theorem proofs. An attempted separate TLC property for
+`[]StepBridge` was rejected because `StepBridge` is an action and `[]` applies
+to state predicates; the combined `Spec => []BridgeGood` property is the
+valid concrete check of all reachable transitions.
+
 ## 6. Feasibility assessment
 
 **Technically feasible.** The design (unchanged serial plan, conflict-edge

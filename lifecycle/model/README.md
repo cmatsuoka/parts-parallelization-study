@@ -11,6 +11,7 @@ Three TLA+ models, all checkable with TLC.
 | [`CurrentLifecycle.tla`](CurrentLifecycle.tla) | A *faithful* model of the craft-parts **planner as implemented today**, conformance-tested against the real `craft_parts` sequencer. This is the discovery artefact the lifecycle DSL's vocabulary is derived from. |
 | [`apalache/`](apalache/) | An inductive invariant for the general theorem's shape, checked with Apalache for one plan, with a negative control and a TLC cross-check of the transcription. |
 | [`tlaps/`](tlaps/SlotCoreProof.tla) | The general theorem over `SlotCore` in TLAPS: 492 state-level obligations, including the prerequisite-sufficiency bridge, are checked; only the final temporal assembly step is omitted. |
+| [`TemporalBridge.tla`](TemporalBridge.tla) | A finite TLC check of the temporal consequence for the hand-written overlay plan; it does not close the parametric TLAPS temporal gap. |
 
 ---
 
@@ -398,6 +399,19 @@ apalache-mc check --config=WitnessFail.cfg --length=8 --no-deadlock SlotInductiv
 
 Results and caveats:
 [../verification-report.md §5](../verification-report.md#5-apalache-an-inductive-invariant-check).
+
+### 4.1 Concrete temporal bridge
+
+`TemporalBridge.tla` names the induction ingredients and checks the concrete
+temporal consequence `Spec => []BridgeGood` for the footprint-mode overlay
+plan with `TemporalBridgeOverlay.cfg`. The `BridgeGood` predicate is
+`TypeOK /\\ QuiescentConverges`. TLC checks the complete finite state graph:
+75 distinct states, no errors. This is a finite-instance temporal check; it
+does not prove the arbitrary-plan `Main <1>4` obligation in
+`tlaps/SlotCoreProof.tla`.
+The action-shaped `StepBridge` is retained as an explicit review formula;
+TLC checks its effect through the combined temporal property rather than as a
+standalone `[]StepBridge` property.
 
 ---
 
