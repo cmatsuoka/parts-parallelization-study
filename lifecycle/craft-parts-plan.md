@@ -17,12 +17,19 @@ reference implementation and the source of the ported tests.
 
 | Phase | Status |
 |---|---|
-| 1. Footprints and prerequisites in the sequencer | Not started |
-| 2. Slot executor package | Not started |
-| 3. Opt-in execution API and guards | Not started |
+| 1. Footprints and prerequisites in the sequencer | Complete (`5e3478d4`, `67acd637`) |
+| 2. Slot executor package | Complete (`467ece82`, `5b7c38ba`) |
+| 3. Opt-in execution API and guards | Complete (uncommitted on craft-parts `main`) |
 | 4. Host-shared state: apt, caches, callbacks | Not started |
 | 5. Differential integration tests | Not started |
 | 6. Docs, changelog, and final verification | Not started |
+
+The Phase 1 and 2 commits are on `main` in the craft-parts checkout. Phase 3
+adds the opt-in execution API, plan identity guard, overlay and platform
+fallbacks, CLI option, and integration coverage. Focused verification on
+2026-12-23 passes (`175 passed` plus the real two-part integration test).
+Overlay-heavy integration tests remain environment-dependent where
+`fuse-overlayfs` cannot mount (`Operation not permitted`).
 
 ---
 

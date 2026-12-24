@@ -7,9 +7,9 @@ design rationale, which lives in [parallelization.md](parallelization.md),
 
 | | |
 |---|---|
-| Date | 2026-12-22 |
+| Date | 2026-12-24 |
 | Subject | `canonical/craft-parts` parallel execution of the lifecycle |
-| craft-parts checkout used for the harnesses | `f2e0bcf5` (the notes were written against `0f68656c`; every harness result below is identical) |
+| craft-parts checkout used for the harnesses | `main` at `67acd637` for the committed Phase 1/2 baseline; Phase 3 verification uses the unstaged working tree on the same branch |
 | TLA+ tools | `tla2tools.jar` v1.8.0, TLC version 2026.12.16.022133 |
 | Apalache | 0.63.0, with Z3 5.5.0 |
 | TLAPS | tlapm 342a744 (OCaml 5.5.2), with Zenon 0.8.4, Z3 5.4.1, cvc5 1.3.2, SPASS 3.9 and Isabelle2025 |
@@ -331,10 +331,10 @@ is reproduced exactly at `N = 1`. The obstacles are known and bounded:
   speedup bound is 1.49x; the opt-in `strict-deps` and `per-part-prime` tiers
   raise it to 1.58x and 1.65x but change what a build can see.
 - The remaining risk is the model-to-reality gap, not the algorithm: slot
-  isolation (A2), apt and shared caches (A3), callbacks (A4), determinism (A5),
-  partial writes on failure (M1), coverage (M2), the general theorem (M3), the
-  planner/executor model join (M4), the executor prototype not yet integrated
-  into craft-parts (M5), and enforcement of the opt-in tiers (M6).
+   isolation (A2), apt and shared caches (A3), callbacks (A4), determinism (A5),
+   partial writes on failure (M1), coverage (M2), the general theorem (M3), the
+   planner/executor model join (M4), the still-limited craft-parts integration
+   coverage (M5), and enforcement of the opt-in tiers (M6).
 
 ## 7. Slot executor prototype
 
@@ -427,6 +427,56 @@ declared footprints, apart from the deliberate violator.
   concurrent accesses are ordered; ordering is what the model checks;
 - nothing about speedup: this is a correctness check, not a benchmark.
 
+### 7.1 Phase 3 in craft-parts
+
+Phase 3 ports the opt-in execution boundary into craft-parts. The committed
+baseline is `craft-parts@67acd637` on `main`; the Phase 3 changes were verified
+in the unstaged working tree on that branch. They add:
+
+- `LifecycleManager.action_executor(slots=N)`, with the existing serial path
+  unchanged by default;
+- plan metadata plumbing for prerequisites and footprints;
+- exact object-identity validation against the most recent plan, raising
+  `ParallelExecutionError` for a different action list;
+- serial parent-context fallback for overlay-touching plans and a warning plus
+  serial fallback when `fork` is unavailable;
+- the `craft-parts` CLI `--slots N` option; and
+- ordered output replay from captured worker logs.
+
+The focused verification command was:
+
+```bash
+uv run pytest tests/unit/parallel \
+  tests/unit/test_parallel_execution.py \
+  tests/unit/test_lifecycle_manager.py \
+  tests/unit/executor/test_executor.py \
+  tests/integration/test_main.py \
+  tests/integration/executor/test_slot_executor.py -q
+```
+
+It passed with **176 tests passed** and one pre-existing AnyIO pytest
+deprecation warning. Ruff check and format checks passed for all changed
+implementation and test files.
+
+The real integration test creates two independent nil-plugin parts, executes a
+`BUILD` plan serially and with `slots=3`, compares the resulting project trees,
+and captures the slot executor result. The trees agree after normalizing the
+expected temporary project-root paths, and the scheduler trace reports more
+than one concurrent action. This establishes a real craft-parts execution
+check for the two-part nil scenario, not general plugin or shared-state
+coverage.
+
+The broader lifecycle and executor run passed **606 tests**, with 12 overlay
+tests unable to mount `fuse-overlayfs` in the test environment (`Operation not
+permitted`). Those failures are environmental and do not exercise the new
+parallel path. Overlay behavior for Phase 3 is covered by unit tests of the
+parent-context fallback; real overlay execution remains unverified here.
+
+The Phase 3 result is therefore bounded: the public opt-in API, plan guard,
+platform and overlay fallbacks, CLI plumbing, and one real parallel lifecycle
+scenario are checked. Apt, source-cache, callback, and broader plugin hazards
+remain Phase 4 work, and the model-to-runtime conformance gap remains open.
+
 ### Where we are, in plain terms
 
 Today's craft-parts runs lifecycle actions one at a time. The goal is to let
@@ -443,25 +493,27 @@ What we have so far:
   that parametric proof is still open (§5.1).
 - A separate model of today's lifecycle has been checked against the real
   planner.
-- A working prototype executes real projects both ways - one action at a
-  time, and with three processes - and the results are identical: the same
-  files, internal state, output, and error when a build fails. The parallel
-  runs really did 2-3 things at once.
+- The prototype and the first craft-parts integration execute real projects
+  both ways - one action at a time, and with three processes - and the checked
+  scenarios agree on their resulting files. The prototype also agrees on
+  internal state, output, and error when a build fails; both the prototype and
+  the craft-parts two-part integration demonstrate genuine concurrency.
 - A tracing check watched every file access of those builds in both modes and
   found nothing the declared design did not cover, except the deliberately
   broken test project, which it is supposed to catch.
 
 What is still missing: a full formal proof of the general argument, a formal
 link between the planner model and the executor model, coverage of the rest
-of craft-parts (overlay, packages, partitions, other plugins), and turning the
-prototype into production code. So the honest summary is "no difference
+of craft-parts (overlay, packages, partitions, other plugins), and the Phase 4
+shared-state safeguards. The slot executor is now integrated behind an opt-in
+API, but the evidence is still narrow. The honest summary is "no difference
 observed in the cases tested so far", not "proved impossible to differ".
 
 ## 8. Next steps
 
-1. **Integrate the slot executor prototype** into craft-parts and extend the
-   `N = 1` vs `N > 1` differential tests beyond the nil-plugin scenarios
-   (A2, M1, M5).
+1. **Extend the craft-parts integration evidence** beyond the Phase 3
+   two-part nil-plugin scenario, including differential tests for more
+   lifecycle steps and failure cases (A2, M1, M5).
 2. **Finish the TLAPS assembly** for the general theorem over `SlotCore`:
    `Init => AJ` and `AJ /\ [Next]_vars => AJ'` in
    [model/tlaps/SlotCoreProof.tla](model/tlaps/SlotCoreProof.tla), whose
