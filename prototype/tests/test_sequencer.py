@@ -89,6 +89,9 @@ def test_plan_is_unchanged(tmp_path, parts):
     # the action multiset is stable between sequencer instances.
     assert sorted(map(repr, actions)) == sorted(map(repr, reference))
     _check(seq, actions)
+    assert seq.executable_plan.actions == tuple(actions)
+    assert seq.executable_plan.prerequisites == tuple(seq.prerequisites)
+    assert seq.executable_plan.footprints == tuple(seq.footprints)
 
 
 @pytest.mark.parametrize("tier", list(Tier))
@@ -139,6 +142,37 @@ def test_overlay_steps_are_chained(tmp_path, overlay_feature):  # noqa: ARG001
         assert earlier in anc[later]
     # A build without overlay visibility doesn't wait for the overlay chain.
     assert overlays[-1] not in anc[_index(actions, "b", "BUILD")]
+
+
+def test_overlay_plan_with_partitions_records_overlay_resources(
+    tmp_path, overlay_feature
+):  # noqa: ANN001, ARG001
+    base = tmp_path / "base"
+    base.mkdir()
+    lcm = _lcm(
+        tmp_path,
+        {
+            "a": {"overlay-packages": ["hello"]},
+            "b": {"after": ["a"]},
+        },
+        base_layer_dir=base,
+        base_layer_hash=b"base",
+        partitions=["default", "extra"],
+    )
+    seq = attach(lcm)
+    actions = lcm.plan(Step.PRIME)
+    _check(seq, actions)
+
+    overlay_parts = {"a"}
+    for index, action in enumerate(actions):
+        if (
+            action.part_name in overlay_parts
+            and action.action_type.name != "SKIP"
+            and action.step.name in {"STAGE", "PRIME"}
+        ):
+            assert "overlay" in (
+                seq.footprints[index].reads | seq.footprints[index].writes
+            )
 
 
 def test_project_var_owner(tmp_path):

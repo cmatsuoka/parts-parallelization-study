@@ -41,6 +41,20 @@ def test_coarse_stage_reads_every_install_dir():
     assert f.writes == {STAGE}
 
 
+def test_overlay_stage_and_prime_use_shared_overlay_state():
+    ctx = PlanContext(
+        part_names=("a",),
+        dependencies={"a": frozenset()},
+        has_overlay=frozenset({"a"}),
+    )
+    stage = footprint("a", "STAGE", "RUN", ctx)
+    prime = footprint("a", "PRIME", "RUN", ctx)
+    assert OVERLAY in stage.reads | stage.writes
+    assert OVERLAY in prime.reads | prime.writes
+    assert OVERLAY in stage.writes
+    assert OVERLAY in prime.writes
+
+
 def test_coarse_prime():
     f = footprint("a", "PRIME", "RUN", CTX)
     assert f.reads == {STAGE, PRIME, inst("a")}

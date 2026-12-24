@@ -263,10 +263,8 @@ Public shape:
 
 ```python
 class SlotExecutor:
-    def __init__(self, execution_context, actions, prerequisites, *,
-                 slots, log_dir, policy="lowest",
-                 plan_context: PlanContext, tier: Tier = Tier.COARSE,
-                 emit=None): ...
+    def __init__(self, execution_context, plan: ExecutablePlan, *,
+                 slots, log_dir, policy="lowest", emit=None): ...
     def run(self) -> RunResult: ...
 
 @dataclass
@@ -280,9 +278,10 @@ class RunResult:
     def max_concurrent(self) -> int: ...
 ```
 
-`PlanContext` holds the static project facts (part names, dependencies,
-overlay viewers and organizers, project-variable owners, scriptlets); the
-footprints are derived from the actions and this context, never passed in.
+`ExecutablePlan` bundles the actions, prerequisites, derived footprints,
+`PlanContext` and `Tier` from one planning pass. The executor accepts this
+object rather than separate metadata, so the inputs used to schedule and
+execute a plan cannot disagree.
 
 `run()` in the parent:
 
@@ -292,10 +291,10 @@ footprints are derived from the actions and this context, never passed in.
    validated in both paths.
 2. Set the module globals used by the worker:
    `_WORKER_EXECUTOR = execution_context._executor`,
-   `_WORKER_ACTIONS = list(actions)`, `_WORKER_LOG_DIR = log_dir`.
+   `_WORKER_ACTIONS = list(plan.actions)`, `_WORKER_LOG_DIR = log_dir`.
 3. Create `ProcessPoolExecutor(max_workers=slots,
    mp_context=multiprocessing.get_context("fork"))`.
-4. `out = Scheduler(prerequisites, slots, policy).run(
+4. `out = Scheduler(plan.prerequisites, slots, policy).run(
        lambda i: pool.submit(_worker_run, i), emitter.add)`.
 5. `emitter.close()`; return `RunResult(out, min(failed) if failed else None)`.
 
@@ -431,7 +430,8 @@ For each scenario (definitions in §5.1) it does:
    actions = lcm.plan(Step.PRIME)
    prereqs = seq.prerequisites
    ```
-   Save `actions` (the `Action` list) and `prereqs` in memory.
+   Save the `ExecutablePlan` in memory. It contains the actions, prerequisites,
+   footprints, project context and tier from the same planning pass.
 3. For each mode, build a **fresh** project in its own directory
    (`tmp/<mode>/work`, `tmp/<mode>/cache`), write the scenario's install-dir
    fixtures, and execute the **saved** `actions` (never `lcm.plan` again):
@@ -439,8 +439,8 @@ For each scenario (definitions in §5.1) it does:
      per action with `_capture_fds` and recording a failure as
      `(index, type_name, message)` then stopping.
     - `pool-1` / `pool-3`: open `lcm.action_executor()`, construct
-      `SlotExecutor(ctx, actions, prereqs, slots=1|3, policy=...,
-      log_dir=tmp/<mode>/logs, plan_context=context)`, call `run()`, and close
+      `SlotExecutor(ctx, plan, slots=1|3, policy=...,
+      log_dir=tmp/<mode>/logs)`, call `run()`, and close
       the context.
 4. Collect and compare observations (§5.2).
 

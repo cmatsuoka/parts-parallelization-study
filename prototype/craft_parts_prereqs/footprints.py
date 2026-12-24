@@ -217,6 +217,7 @@ def footprint(  # noqa: PLR0912
             writes.add(STAGE)
         if part in ctx.has_overlay or part in ctx.organizes_to_overlay:
             reads.add(OVERLAY)
+            writes.add(OVERLAY)
     elif step == "PRIME":
         if strict:
             reads |= {stage_of(p) for p in ctx.part_names}
@@ -227,6 +228,9 @@ def footprint(  # noqa: PLR0912
         else:
             reads.add(PRIME)
             writes.add(PRIME)
+        if part in ctx.has_overlay or part in ctx.organizes_to_overlay:
+            reads.add(OVERLAY)
+            writes.add(OVERLAY)
     else:
         raise ValueError(f"unknown step {step!r}")
 

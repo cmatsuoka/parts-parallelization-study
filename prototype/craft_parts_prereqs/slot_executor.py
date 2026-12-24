@@ -26,7 +26,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from .footprints import PlanContext, Tier, action_footprint
+from .plan import ExecutablePlan
 
 __all__ = ["OrderedEmitter", "Outcome", "RunResult", "Scheduler", "SlotExecutor"]
 
@@ -316,14 +316,10 @@ class SlotExecutor:
     :param execution_context: The object returned by
         ``LifecycleManager.action_executor()``, already entered so that the
         prologue has run.
-    :param actions: The plan, in order.  Execute the same list in every run.
-    :param prerequisites: ``prerequisites[i]`` is the set of 0-based indices
-        that must complete before action ``i`` starts.
+    :param plan: The saved plan and metadata produced by one planning pass.
     :param slots: The number of worker processes.
     :param policy: ``"lowest"`` or ``"any"``, as in :class:`Scheduler`.
     :param log_dir: Directory for the per-action captured output.
-    :param plan_context: Static project facts used to derive action footprints.
-    :param tier: The footprint tier selected for this executor.
     :param emit: Called as ``emit(index, out_text, err_text)`` in plan order;
         defaults to writing to this process's standard streams.
     """
@@ -331,25 +327,20 @@ class SlotExecutor:
     def __init__(  # noqa: PLR0913
         self,
         execution_context,  # noqa: ANN001
-        actions: Sequence[Any],
-        prerequisites: Sequence[Collection[int]],
+        plan: ExecutablePlan,
         *,
         slots: int,
         log_dir: Path,
         policy: str = "lowest",
-        plan_context: PlanContext,
-        tier: Tier = Tier.COARSE,
         emit: Callable[[int, str, str], None] | None = None,
     ) -> None:
-        if len(actions) != len(prerequisites):
-            raise ValueError("actions and prerequisites must have the same length")
-        footprints = [action_footprint(action, plan_context, tier) for action in actions]
-        overlay_actions = any(action.step.name == "OVERLAY" for action in actions)
-        if any("overlay" in (fp.reads | fp.writes) for fp in footprints):
+        overlay_actions = any(action.step.name == "OVERLAY" for action in plan.actions)
+        if any("overlay" in (fp.reads | fp.writes) for fp in plan.footprints):
             overlay_actions = True
         self._context = execution_context
-        self._actions = list(actions)
-        self._prerequisites = list(prerequisites)
+        self._plan = plan
+        self._actions = list(plan.actions)
+        self._prerequisites = list(plan.prerequisites)
         self._slots = slots
         self._policy = policy
         self._log_dir = Path(log_dir)

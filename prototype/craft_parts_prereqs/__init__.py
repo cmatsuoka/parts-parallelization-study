@@ -8,10 +8,12 @@ these prerequisites are checked against.
 from __future__ import annotations
 
 from .footprints import Footprint, PlanContext, Tier, action_footprint, footprint, resources
+from .plan import ExecutablePlan
 from .tracker import PrerequisiteTracker
 
 __all__ = [
     "Footprint",
+    "ExecutablePlan",
     "PlanContext",
     "PrerequisiteTracker",
     "Tier",

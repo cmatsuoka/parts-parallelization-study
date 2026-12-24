@@ -48,9 +48,11 @@ dispatches any action whose prerequisites have completed
 
 ## 2.1 The plan annotations in plain language
 
-The planner still produces the familiar ordered list of lifecycle actions. An
-action is one concrete occurrence such as `a BUILD RUN`, `b STAGE RUN`, or a
-`SKIP` entry emitted while dependencies are expanded. The plan position is
+The planner still produces the familiar ordered list of lifecycle actions and
+stores it in an `ExecutablePlan`. This immutable bundle carries the actions,
+prerequisites, footprints, `PlanContext` and tier produced by one planning
+pass. An action is one concrete occurrence such as `a BUILD RUN`, `b STAGE RUN`,
+or a `SKIP` entry emitted while dependencies are expanded. The plan position is
 part of its identity: the same `(part, step)` can occur more than once, and
 each occurrence is a separate action for scheduling purposes.
 
@@ -66,7 +68,7 @@ ordering knowledge, including step order and explicit `after` dependencies.
 They are therefore derived scheduling information, not another name for a
 footprint. A footprint says *what an action touches*; prerequisites say *what
 must happen before that action*. The two can be stored together in one
-per-action metadata record, but they remain separate fields because the
+`ExecutablePlan`, but remain separate fields because the
 footprint is also the resource contract that can be audited and explained.
 
 The **tier** selects how finely shared resources are represented when those
@@ -361,7 +363,7 @@ The `any` dispatch policy (highest ready index instead of lowest) also agrees in
 every scenario. Repeated `pool-3` runs of every successful scenario give
 identical observations, and a fresh plan over the completed work tree selects
 the same action set as one over the serial work tree (S1 at the executor
-level). The full prototype suite is 85 tests.
+level). The full prototype suite is 89 tests.
 
 Overlay is covered by simulation rather than execution. A scheduler-level
 simulation feeds synthetic overlay footprints through the real prerequisite

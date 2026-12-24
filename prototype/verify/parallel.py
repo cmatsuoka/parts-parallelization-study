@@ -47,7 +47,7 @@ for _path in (str(PROTOTYPE), CRAFT_PARTS):
 
 from craft_parts import LifecycleManager, Step  # noqa: E402
 from craft_parts.features import Features  # noqa: E402
-from craft_parts_prereqs import PlanContext, Tier, attach  # noqa: E402
+from craft_parts_prereqs import ExecutablePlan, Tier, attach  # noqa: E402
 from craft_parts_prereqs.slot_executor import (  # noqa: E402
     SlotExecutor,
     _capture_fds,
@@ -136,6 +136,15 @@ SCENARIOS = {
             "c": {"usr/bin/c": "c"},
         },
     },
+    # Re-execute an already completed plan to exercise RERUN cleanup.
+    "rerun-prime": {
+        "parts": {
+            "a": {"plugin": "nil"},
+            "b": {"plugin": "nil"},
+        },
+        "files": {"a": {"usr/bin/a": "a"}, "b": {"usr/bin/b": "b"}},
+        "rerun": True,
+    },
 }
 
 
@@ -195,14 +204,36 @@ def write_fixtures(lcm: LifecycleManager, files: dict[str, dict[str, str]]) -> N
 
 
 def plan_once(
-    base: Path, spec: dict, partitions: list[str] | None = None
-) -> tuple[list, list[frozenset[int]], PlanContext]:
+    base: Path,
+    spec: dict,
+    partitions: list[str] | None = None,
+    *,
+    files: dict[str, dict[str, str]] | None = None,
+    rerun: bool = False,
+) -> ExecutablePlan:
     """Plan once; every mode executes this same saved plan (assumption A6)."""
     Features.reset()
     lcm = make_manager(base, spec, partitions)
     sequencer = attach(lcm, Tier.COARSE)
-    actions = lcm.plan(Step.PRIME)
-    return actions, sequencer.prerequisites, sequencer.context
+    if rerun:
+        write_fixtures(lcm, files or {})
+        initial_actions = lcm.plan(Step.PRIME)
+        with lcm.action_executor() as context:
+            for action in initial_actions:
+                context.execute(action)
+        lcm.plan(Step.PRIME, rerun=True)
+    else:
+        lcm.plan(Step.PRIME)
+    return sequencer.executable_plan
+
+
+def prepare_rerun(lcm: LifecycleManager, files: dict[str, dict[str, str]]) -> None:
+    """Complete the initial plan so a subsequent plan can contain RERUN actions."""
+    write_fixtures(lcm, files)
+    initial_actions = lcm.plan(Step.PRIME)
+    with lcm.action_executor() as context:
+        for action in initial_actions:
+            context.execute(action)
 
 
 def action_key(action) -> tuple[str, str, str]:  # noqa: ANN001
@@ -256,9 +287,7 @@ def run_serial(
 
 def run_pool(
     lcm: LifecycleManager,
-    actions: list,
-    prerequisites: list[frozenset[int]],
-    plan_context: PlanContext,
+    plan: ExecutablePlan,
     capture_dir: Path,
     slots: int,
     policy: str,
@@ -269,12 +298,10 @@ def run_pool(
     with lcm.action_executor() as context:
         result = SlotExecutor(
             context,
-            actions,
-            prerequisites,
+            plan,
             slots=slots,
             policy=policy,
             log_dir=capture_dir,
-            plan_context=plan_context,
             emit=lambda i, out, err: emitted.append((i, out, err)),
         ).run()
     failure = None
@@ -287,7 +314,7 @@ def run_pool(
         failure=failure,
         work_dir=lcm.project_info.dirs.work_dir,
         part_names=[part.name for part in lcm._sequencer._part_list],  # noqa: SLF001
-        action_keys=[action_key(action) for action in actions],
+        action_keys=[action_key(action) for action in plan.actions],
         max_concurrent=result.max_concurrent,
     )
 
@@ -493,9 +520,14 @@ def run_scenario(  # noqa: PLR0913
     spec = _spec(scenario["parts"])
     partitions = scenario.get("partitions")
     base.mkdir(parents=True, exist_ok=True)
-    actions, prerequisites, plan_context = plan_once(
-        base / "template", spec, partitions
+    plan = plan_once(
+        base / "template",
+        spec,
+        partitions,
+        files=scenario.get("files"),
+        rerun=scenario.get("rerun", False),
     )
+    actions = list(plan.actions)
     if verbose:
         print(f"{name}: {len(actions)} actions")
 
@@ -505,18 +537,19 @@ def run_scenario(  # noqa: PLR0913
     for mode in executed:
         run_dir = base / mode
         lcm = make_manager(run_dir, spec, partitions)
-        write_fixtures(lcm, scenario.get("files", {}))
+        if scenario.get("rerun", False):
+            prepare_rerun(lcm, scenario.get("files", {}))
+        else:
+            write_fixtures(lcm, scenario.get("files", {}))
         capture = run_dir / "logs"
         slots_for_mode = _mode_slots(mode, slots)
         if slots_for_mode is None:
             record = run_serial(lcm, actions, capture)
         else:
-            record = run_pool(
-                lcm,
-                actions,
-                prerequisites,
-                plan_context,
-                capture,
+                record = run_pool(
+                    lcm,
+                    plan,
+                    capture,
                 slots_for_mode,
                 policy,
             )

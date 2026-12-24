@@ -2,7 +2,7 @@
 
 This is a prototype of the change proposed for ``craft_parts.Sequencer`` in
 starcraft-notes/lifecycle/parallelization.md §8.4.  It subclasses the real
-sequencer and hooks ``_add_action``, the single point every planned action
+sequencer and hooks ``_record_action``, the single point every planned action
 passes through, so the planning decisions and the plan itself are unchanged.
 """
 
@@ -17,6 +17,7 @@ from craft_parts.sequencer import Sequencer
 from craft_parts.steps import Step
 
 from .footprints import Footprint, PlanContext, Tier, footprint, restores_project_vars
+from .plan import ExecutablePlan
 from .tracker import PrerequisiteTracker
 
 
@@ -42,6 +43,7 @@ class PrerequisiteSequencer(Sequencer):
         self._tracker = PrerequisiteTracker()
         self._footprints: list[Footprint] = []
         self._sequencer_edges: list[frozenset[int]] = []
+        self._executable_plan: ExecutablePlan | None = None
         # Last plan index of each (part, step), for the sequencer's own edges.
         self._last_index: dict[tuple[str, Step], int] = {}
 
@@ -54,7 +56,22 @@ class PrerequisiteSequencer(Sequencer):
     ) -> list[Action]:
         """Plan as the base sequencer does, recording prerequisites."""
         self._reset_prerequisites()
-        return super().plan(target_step, part_names, rerun=rerun)
+        actions = super().plan(target_step, part_names, rerun=rerun)
+        self._executable_plan = ExecutablePlan(
+            actions=tuple(actions),
+            prerequisites=tuple(self._tracker.prerequisites),
+            footprints=tuple(self._footprints),
+            context=self._context,
+            tier=self._tier,
+        )
+        return actions
+
+    @property
+    def executable_plan(self) -> ExecutablePlan:
+        """The metadata produced by the most recent plan call."""
+        if self._executable_plan is None:
+            raise RuntimeError("no plan has been generated")
+        return self._executable_plan
 
     @property
     def context(self) -> PlanContext:

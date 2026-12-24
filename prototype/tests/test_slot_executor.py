@@ -10,7 +10,8 @@ from types import SimpleNamespace
 import pytest
 
 from craft_parts_prereqs import slot_executor
-from craft_parts_prereqs.footprints import Footprint, PlanContext
+from craft_parts_prereqs import ExecutablePlan
+from craft_parts_prereqs.footprints import Footprint, PlanContext, Tier, action_footprint
 from craft_parts_prereqs.slot_executor import (
     OrderedEmitter,
     Outcome,
@@ -18,6 +19,16 @@ from craft_parts_prereqs.slot_executor import (
     SlotExecutor,
 )
 from craft_parts_prereqs.tracker import PrerequisiteTracker
+
+
+def _plan(actions, prerequisites, context: PlanContext) -> ExecutablePlan:
+    return ExecutablePlan(
+        actions=tuple(actions),
+        prerequisites=tuple(frozenset(value) for value in prerequisites),
+        footprints=tuple(action_footprint(action, context) for action in actions),
+        context=context,
+        tier=Tier.COARSE,
+    )
 
 
 class ScriptedPool:
@@ -253,15 +264,14 @@ def test_overlay_action_uses_parent_context(tmp_path: Path) -> None:
             executed.append(value)
 
     context = SimpleNamespace(_executor=Executor())
+    plan_context = PlanContext(
+        part_names=("a",), dependencies={"a": frozenset()}
+    )
     result = SlotExecutor(
         context,
-        [action],
-        [frozenset()],
+        _plan([action], [frozenset()], plan_context),
         slots=2,
         log_dir=tmp_path,
-        plan_context=PlanContext(
-            part_names=("a",), dependencies={"a": frozenset()}
-        ),
     ).run()
 
     assert executed == [action]
@@ -284,17 +294,14 @@ def test_overlay_action_uses_parent_context_from_derived_footprint(tmp_path: Pat
             executed.append(value)
 
     context = SimpleNamespace(_executor=Executor())
+    plan_context = PlanContext(
+        part_names=("a",), dependencies={"a": frozenset()}, viewers=frozenset({"a"})
+    )
     result = SlotExecutor(
         context,
-        [action],
-        [frozenset()],
+        _plan([action], [frozenset()], plan_context),
         slots=2,
         log_dir=tmp_path,
-        plan_context=PlanContext(
-            part_names=("a",),
-            dependencies={"a": frozenset()},
-            viewers=frozenset({"a"}),
-        ),
     ).run()
 
     assert executed == [action]
@@ -326,17 +333,14 @@ def test_serial_overlay_stops_after_failure(tmp_path: Path) -> None:
                 raise RuntimeError("mount failed")
 
     context = SimpleNamespace(_executor=Executor())
+    plan_context = PlanContext(
+        part_names=("a",), dependencies={"a": frozenset()}, viewers=frozenset({"a"})
+    )
     result = SlotExecutor(
         context,
-        actions,
-        [frozenset(), frozenset()],
+        _plan(actions, [frozenset(), frozenset()], plan_context),
         slots=2,
         log_dir=tmp_path,
-        plan_context=PlanContext(
-            part_names=("a",),
-            dependencies={"a": frozenset()},
-            viewers=frozenset({"a"}),
-        ),
     ).run()
 
     assert executed == [actions[0]]
@@ -357,13 +361,15 @@ def test_serial_overlay_validates_prerequisites(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="forward prerequisite"):
         SlotExecutor(
             context,
-            [action, action],
-            [{1}, set()],
+            _plan(
+                [action, action],
+                [{1}, set()],
+                PlanContext(
+                    part_names=("a",), dependencies={"a": frozenset()}
+                ),
+            ),
             slots=2,
             log_dir=tmp_path,
-            plan_context=PlanContext(
-                part_names=("a",), dependencies={"a": frozenset()}
-            ),
         ).run()
 
 

@@ -157,11 +157,9 @@ def _run_pool(
         )
         result = SlotExecutor(
             context,
-            plan,
-            seq.prerequisites,
+            seq.executable_plan,
             slots=pool,
             log_dir=records_dir.parent / f"logs-{counter}",
-            plan_context=seq.context,
         ).run()
     return f"max concurrent {result.max_concurrent}", counter + len(plan)
 
