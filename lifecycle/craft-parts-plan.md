@@ -103,6 +103,8 @@ craft_parts/
     footprints.py        # Footprint, PlanContext, Tier, footprint(), resources
     tracker.py           # PrerequisiteTracker
     scheduler.py         # Scheduler, OrderedEmitter, Outcome, RunResult
+    messages.py          # SlotMessage and message-channel protocol
+    dispatcher.py        # Parent-side message dispatcher and rendering hook
     slot_executor.py     # SlotExecutor, worker entry point
 tests/
   unit/parallel/         # ported prototype unit tests
@@ -159,6 +161,94 @@ The prototype's semantics are kept: after the first failure at index `f`, no
 action with index greater than `f` is dispatched, in-flight actions finish, and
 output up to `f` is emitted in plan order. Actions after `f` may leave extra
 tree entries or state files; that is documented, not compared.
+
+### 1.5 Live messages and atomic output
+
+Captured action output and live progress are separate interfaces. Captured
+stdout/stderr remains per-action data, is written to worker-owned files, and
+is replayed by `OrderedEmitter` in plan order. It must not be used as the live
+progress channel: waiting for an action to finish would make progress
+unavailable until the action completes.
+
+The slot executor adds a parent-owned message channel for complete progress
+records. Workers never write directly to the caller's stdout or stderr. A
+worker submits a `SlotMessage` to a `multiprocessing` queue created from the
+same `fork` context as the worker pool; a dispatcher running in the parent
+process is the only component allowed to invoke the caller's message callback
+or write to the caller's streams.
+
+The initial protocol is line/message based rather than character based:
+
+```python
+@dataclass(frozen=True)
+class SlotMessage:
+    slot: int
+    action_index: int
+    sequence: int
+    kind: Literal["started", "message", "finished", "failed"]
+    stream: Literal["stdout", "stderr", "progress"] | None
+    text: str = ""
+```
+
+- `slot` is a logical scheduler slot, not a process ID. A slot may execute
+  several actions over the lifetime of a run.
+- `action_index` identifies the plan position and makes messages attributable
+  even when a slot is reused.
+- `sequence` is monotonically increasing per `(slot, action_index)` and is
+  assigned by the worker before enqueueing. The dispatcher does not reorder
+  live messages; queue arrival order is the observed progress order.
+- `kind` distinguishes lifecycle events from progress text. `finished` and
+  `failed` are emitted by the parent after the corresponding outcome is known;
+  workers must not emit a successful completion event that can contradict the
+  scheduler result.
+- `text` is one complete message. A message is not split across queue records.
+  Explicit progress calls must terminate at a line boundary or provide one
+  complete status value. A maximum message size is required and oversized
+  messages are rejected or split into records with an explicit continuation
+  marker.
+
+The scheduler assigns the logical slot when it launches an action and retains
+the `(future, action_index, slot)` mapping until completion. The worker entry
+point receives both the action index and slot ID. Slot IDs are released when
+the future completes and may be assigned to a later action. The public caller
+does not depend on process IDs or pool worker reuse.
+
+`MessageDispatcher` owns the queue reader and the output lock. It has two
+interfaces:
+
+```python
+dispatcher = MessageDispatcher(on_message=callback)
+with dispatcher:
+    result = slot_executor.run()
+```
+
+The callback receives one complete `SlotMessage` at a time. The default
+renderer prefixes each record with its slot and action, for example:
+
+```text
+[slot 1 action 4] running configure
+```
+
+Only the dispatcher writes to a caller-provided stream, and it writes one
+fully rendered record followed by a flush. This makes each displayed message
+atomic with respect to other slot messages. A stream write is not promised to
+be atomic against unrelated writers outside craft-parts; callers that need
+that guarantee must route all output through the dispatcher.
+
+The dispatcher has a bounded queue policy. The default is backpressure:
+workers block when the caller is not consuming messages, preventing unbounded
+memory growth and preserving complete records. A future drop/coalesce policy
+may be added only for explicitly marked, non-essential progress messages; it
+must never drop `started`, `finished`, `failed`, or stderr records. Queue
+shutdown sends a sentinel after all worker records have been drained, and a
+worker or dispatcher failure causes the execution to fail rather than silently
+losing output.
+
+Live messages are intentionally not promised to be deterministic. They are
+ordered by dispatcher receipt and may reflect scheduling timing. Deterministic
+diagnostic output continues to use the existing plan-order `OrderedEmitter`.
+Callers that need a live status display should consume `SlotMessage` records;
+callers that need reproducible logs should consume the final replay stream.
 
 ---
 
@@ -232,11 +322,26 @@ defaults unchanged.
 6. Integration test on a two-part nil project: `slots=3` gives the same work
    tree, state files and output as `slots=1`, and the scheduler trace shows
    more than one concurrent action.
+7. Add the message channel and parent dispatcher:
+   - assign logical slot IDs in the scheduler and pass them to workers;
+   - emit complete `started`, progress, `finished`, and `failed` records;
+   - dispatch records only from the parent process through a callback or
+     prefixed output renderer; and
+   - keep final stdout/stderr replay in plan order through `OrderedEmitter`.
+8. Add message tests for queue arrival from multiple slots, slot reuse,
+   complete-record boundaries, callback ordering, bounded-queue backpressure,
+   sentinel shutdown, and worker/dispatcher failure propagation. Add an
+   integration assertion that two concurrent actions produce identifiable,
+   non-interleaved slot-labelled records.
 
 **Acceptance**
 
 - All existing executor and lifecycle tests pass unchanged.
 - The new integration test agrees serially and with three slots.
+- A caller can consume complete live messages with a slot ID and action index;
+  no worker writes directly to caller-owned streams.
+- Live message order is documented as receipt order, while final captured
+  output remains deterministic plan-order replay.
 
 ---
 
