@@ -208,11 +208,13 @@ sensitive.
 
 ## 4. What the TLC evidence establishes
 
-For every plan exercised, every interleaving admitted by the prerequisites ends
-in the serial fold's result, with or without overlay, with injected failures,
-and with `N = 1` reproducing the plan order exactly. The two sequencer-only
-configurations and the mutation controls show that the prerequisites must
-include the conflict edges, not just the dependencies the sequencer tracks.
+For each passing plan and configuration, the explored reachable states satisfy
+the configured serial-fold and failure properties, with or without overlay and
+with the specified injected failures. The `N = 1` configurations also check
+plan-order execution. These are safety checks, not a proof that every execution
+eventually terminates. The two sequencer-only configurations and mutation
+controls demonstrate that sequencer dependencies alone or selected missing
+conflict edges can admit counterexamples in the checked plans.
 
 It does not establish that the declared footprints equal the real accesses
 (A1 is partly verified), nor anything about slots that share process state
@@ -366,6 +368,19 @@ Nor does `PlannerProof` prove that the Python tracker produces the specified
 edges. Finally, no temporal termination theorem or fairness result has been
 proved: `Spec` permits stuttering forever. M1 partial failure writes, M2
 coverage and the planner/executor join M4 also remain open.
+
+In particular, a proof of the planner-to-executor connection still needs to
+show that the actual planner's prerequisites satisfy `TrackerEdges`, that the
+executor consumes the same action order and edges, and that its transitions
+refine the executor model. One possible intermediate result is an incremental
+tracker model with invariants for the last writer and readers since its last
+write, followed by a proof that its emitted edges satisfy `TrackerEdges`.
+That would compose with `TrackerSafety`, but would not itself prove the Python
+tracker or the original `SlotCore` transition system implements that model.
+The tree-level `CurrentLifecycle` and abstract executor models also still need
+to be joined. Termination additionally needs explicit fairness assumptions and
+a temporal proof; the decreasing rank and non-stuck lemmas alone do not rule
+out infinite stuttering.
 
 Six behaviours of this `tlapm` build are worth knowing when continuing:
 
@@ -538,9 +553,9 @@ declared footprints, apart from the deliberate violator.
 
 **What it does not establish:**
 
-- only the nil and dump plugins, with no real overlay execution, stage or
-  build packages, partitions, or callbacks; other plugins and real-world
-  scriptlets are unchecked;
+- only the nil and dump plugins in the prototype scenarios, including one
+  partition scenario; real overlay execution, stage or build packages,
+  callbacks, other plugins and broader partition coverage are unchecked;
 - the failure comparison is prefix-only: entries left by actions after the
   failure are ignored, and interruption (`SIGKILL`) is not modelled (M1);
 - slot isolation is shown by agreement on these scenarios, not proved, and
@@ -603,6 +618,55 @@ parallel lifecycle scenario are checked. Apt, source-cache, callback, and
 broader plugin hazards remain Phase 4 work, and the model-to-runtime
 conformance gap remains open.
 
+### 7.2 Implementation-to-model conformance and drift
+
+The checks above provide complementary evidence, not an implementation
+refinement proof:
+
+| Evidence | What was checked | Boundary |
+|---|---|---|
+| `model/conformance.py` | Real sequencer and `CurrentLifecycle` plans agree for 12 scenarios; two deterministic fixtures also compare stage and prime trees (§3.5). | This is selected serial planner and tree behavior, not a parallel executor trace check. |
+| `model/slot_conformance.py` | TLC checks generated model instances from real sequencer plans and the prototype prerequisite algorithm; edge-removal negative controls produce counterexamples (§3.3–3.4). | It checks executions admitted by those model instances, not whether the craft-parts executor produced a model-permitted trace. |
+| Prototype and craft-parts execution | Selected serial/parallel results agree, with observed concurrency (§7–7.1). | The real craft-parts comparison is narrow; matching final observations alone does not establish that each scheduling transition is permitted by the model. The prototype failure comparison is prefix-only. |
+| Footprint audit | Observed file accesses in selected scenarios fit the declared footprints; a deliberate undeclared read is detected (§3.6, §7). | It covers traced accesses and scenarios, not all possible actions, external effects or ordering. |
+
+No check reported here establishes that actual craft-parts parallel execution
+traces refine the proved transition system. The model-to-implementation link
+also depends on resource footprints, process isolation, shared caches,
+callbacks and other assumptions being valid for the execution under test.
+
+**Proposed drift-detection work, not yet validated:**
+
+1. Define an abstraction mapping from a real immutable plan and runtime events
+   to model action identities, footprints, prerequisites and state. Specify
+   which events represent model `Start` and `Finish`, which internal steps are
+   hidden or stuttering, and how failures and parent-owned barriers map. Use
+   plan positions rather than just part/step names to distinguish repeated
+   actions. State explicitly which observations the model does not cover.
+2. Record the actual plan and executor events for a small real parallel run,
+   including dispatch, completion, failures and the reported result. Preserve
+   enough ordering information to respect causal relationships; where event
+   order is genuinely ambiguous, accept a trace only if some ordering consistent
+   with the observations is admitted by the model. Check action uniqueness,
+   prerequisite completion, slot limits and the specified drain policy against
+   the mapped model behavior. Keep the trace and model inputs on failure.
+3. Give this checker a negative control that introduces an early dispatch or
+   another known-invalid transition and verify rejection. Compare serial and
+   parallel observable results separately, including failure cases under an
+   explicit contract; the current model does not cover partial failure writes.
+   Continue footprint audits with an undeclared-access control, since matching
+   scheduling traces cannot detect undeclared effects on their own.
+4. Expand scenarios and schedules, including incremental runs, failure,
+   overlays, partitions, packages and plugins where supported. Run the checks
+   in craft-parts CI against the implementation revision under test, recording
+   the model revision and reproducible inputs. Use fixed and generated cases;
+   neither finite testing nor a green CI run proves all executions conform.
+
+The first deliverable is a trace checker for one real run, with an explicit
+abstraction mapping and a failing negative control. A deductive implementation
+refinement, or equivalent stronger verification, would still be needed to
+establish conformance for all executions within its stated assumptions.
+
 ### Where we are, in plain terms
 
 Today's craft-parts runs lifecycle actions one at a time. The goal is to let
@@ -620,12 +684,12 @@ What we have so far:
   planner.
 - The prototype and the first craft-parts integration execute real projects
   both ways - one action at a time, and with three processes - and the checked
-  scenarios agree on their resulting files. The prototype also agrees on
-  internal state, output, and error when a build fails; both the prototype and
-  the craft-parts two-part integration demonstrate genuine concurrency.
-- A tracing check watched every file access of those builds in both modes and
-  found nothing the declared design did not cover, except the deliberately
-  broken test project, which it is supposed to catch.
+  scenarios agree on their compared results. The prototype's failure comparison
+  is limited to the serial prefix (§7); both the prototype and the craft-parts
+  two-part integration demonstrate genuine concurrency.
+- A tracing check audited observed filesystem accesses in selected projects
+  in serial and pool modes; the deliberate undeclared-access control was
+  detected (§7).
 
 What is still missing: a formal link between the planner model and the
 executor model, coverage of the rest of craft-parts (overlay, packages,
@@ -653,6 +717,6 @@ to differ".
    checked at the tree level for parallel runs.
 5. **Extend the runtime evidence**: the audit in CI over the integration suite,
    cache-dir mappings for A3, and `replan.py` to overlay plans and layer hashes.
-6. **Validate real execution traces against the model** and add randomized
-   scenario generation to the differential harness, so conformance drift is
-   caught beyond the fixed scenarios (A2, M4).
+6. **Build real execution trace conformance** using the mapping, checker,
+   negative control and CI expansion in §7.2. Add generated scenarios to the
+   differential harness to detect drift beyond the fixed cases (A2, M4).
