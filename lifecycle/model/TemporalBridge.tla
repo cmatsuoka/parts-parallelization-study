@@ -2,10 +2,10 @@
 (***************************************************************************)
 (* A concrete temporal-induction bridge for the hand-written overlay plan.  *)
 (*                                                                         *)
-(* SlotCoreProof.tla proves the temporal consequence for arbitrary plans    *)
-(* in TLAPS.  This module checks it independently on the finite state      *)
-(* graph of the hand-written overlay plan, naming the induction ingredients  *)
-(* for review.                                                              *)
+(* SlotCoreProof.tla proves a related temporal consequence for arbitrary    *)
+(* plans over a SlotCore transcription.  This module checks the concrete  *)
+(* overlay plan's finite state graph, naming the induction ingredients    *)
+(* for review.  No transition-system refinement has been proved.           *)
 (***************************************************************************)
 EXTENDS SlotExecutor
 

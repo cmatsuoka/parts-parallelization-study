@@ -1085,8 +1085,10 @@ results. Parts that have such scriptlets must keep the coarse `PRIME` footprint.
 7. For more overlap between steps, decide whether `strict-deps` (§8.9) is wanted as an
    opt-in mode. If it is, model the two-phase edges of §8.9.3 in `SlotCore` before
    relying on manifest-based collision checks.
-8. ~~Carry the Apalache-checked invariant `AJ` ([model/apalache/](model/apalache/))
-   to a TLAPS proof of the general theorem (§8.7.2).~~ The TLAPS proof is
-   complete in `SlotCoreProof.tla` for arbitrary plans under `Sufficient` and
-   `PlanRes`. Extend the formal models to failure partial writes and the
-   remaining assumptions (M1, two-phase edges) and to more Apalache plans.
+8. Carry the Apalache-checked invariant `AJ` ([model/apalache/](model/apalache/))
+   towards a TLAPS proof of the general theorem (§8.7.2). `SlotCoreProof.tla`
+   proves a conditional safety theorem for arbitrary plans over a transcription
+   under `Sufficient`, `PlanRes`, `Fails \subseteq 1..N` and
+   `PrereqBackward`. Transition-system refinement and eventual termination
+   remain open. Extend the models to partial writes on failure, two-phase
+   edges and more Apalache plans.

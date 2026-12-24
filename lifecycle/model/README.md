@@ -408,9 +408,9 @@ overlay plan with `TemporalBridgeOverlay.cfg`. The auxiliary
 `Spec => []BridgeGood` property is an invariant check, where
 `BridgeGood == TypeOK /\\ QuiescentConverges`; it is not an independent proof
 of the temporal induction rule. TLC checks the complete finite state graph:
-75 distinct states, no errors. This is a finite-instance temporal check; the
-arbitrary-plan theorem is proved separately as `Main` in
-`tlaps/SlotCoreProof.tla` (§5).
+75 distinct states, no errors. This is a finite-instance temporal check;
+`Main` in `tlaps/SlotCoreProof.tla` proves a related arbitrary-plan theorem
+over a transcription, without a proved transition-system refinement (§5).
 The action-shaped `StepBridge` is retained as an explicit review formula;
 TLC checks its effect through the combined temporal property rather than as a
 standalone `[]StepBridge` property.
@@ -420,9 +420,9 @@ standalone `[]StepBridge` property.
 ## 5. `tlaps/` - the parametric proof module
 
 [`tlaps/SlotCoreProof.tla`](tlaps/SlotCoreProof.tla) carries the invariant to
-TLAPS over `SlotCore` with the plan parameters as constants, instead of the one
-fixed plan of `apalache/`. TLAPS is installed outside the repository, in
-`../tools`; from the repository root:
+TLAPS over a `SlotCore` transcription with the plan parameters as constants,
+instead of the one fixed plan of `apalache/`. TLAPS is installed outside the
+repository, in `../tools`; from the repository root:
 
 ```bash
 ../tools/tlapm --nofp lifecycle/model/tlaps/SlotCoreProof.tla

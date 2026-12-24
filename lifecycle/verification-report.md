@@ -42,7 +42,7 @@ dispatches any action whose prerequisites have completed
 | [assumptions.md](assumptions.md) | Every assumption the result rests on, its verification status, and the open problems. |
 | [model/](model/README.md) | `LifecycleMini`, `CurrentLifecycle`, `SlotCore`, `SlotExecutor`, and the two conformance harnesses. |
 | [model/apalache/](model/apalache/) | The Apalache inductive-invariant check of §5 and the TLC cross-check of its transcription. |
-| [model/tlaps/](model/tlaps/) | The TLAPS proof module carrying the invariant to the parametric theorem over `SlotCore` (§5.1). |
+| [model/tlaps/](model/tlaps/) | TLAPS proofs of a parametric theorem over a `SlotCore` transcription and supporting results (§5.1). |
 | [../validation/dsl/](../validation/dsl/README.md) | The lifecycle DSL: design, validation strategy, implementation plan. |
 | `../prototype/` | The `PrerequisiteSequencer` prototype, the footprint table, the slot executor prototype, the unit and integration tests, and the audit, replan and parallel differential harnesses. |
 
@@ -405,7 +405,7 @@ implications.
 
 ### 5.2 Concrete temporal bridge
 
-As an independent finite check of the temporal consequence,
+As a finite check of a related temporal property,
 `model/TemporalBridge.tla` checks the concrete overlay instance with
 `model/TemporalBridgeOverlay.cfg`. It defines `BridgeGood == TypeOK /\\
 QuiescentConverges` and checks these temporal properties:
@@ -425,8 +425,9 @@ java -cp /path/to/tla2tools.jar tlc2.TLC -workers auto \
 Result: **No error**, with 75 distinct states and complete state-graph
 exploration. The first property is an invariant check, and the direct second
 property checks the concrete temporal consequence for the footprint-mode
-overlay plan. The parametric theorem is proved separately by `Main` in TLAPS
-(§5.1); the named `InitBridge` and `StepBridge` operators in this artifact are
+overlay plan. `Main` in TLAPS proves a related parametric theorem for the
+`SlotCore` transcription, but no transition-system refinement connects it to
+this property (§5.1). The named `InitBridge` and `StepBridge` operators are
 explanatory induction ingredients rather than independent parametric theorem
 proofs. The second property (`Spec => []QuiescentConverges`) is a consequence
 of the first and is not counted as a separate proof, because `BridgeGood`
@@ -610,12 +611,11 @@ produces.
 
 What we have so far:
 
-- A mathematical model of the parallel executor shows that any schedule that
-  respects the dependencies ends in the same state as running one action at a
-  time. The argument is machine-checked on small plans, the key invariant is
-  Apalache-checked for concrete plans, and a TLAPS proof module now
-  machine-checks the general theorem over arbitrary plans under `Sufficient`
-  and `PlanRes` (§5.1).
+- Mathematical models of the parallel executor check agreement with serial
+  execution for completed actions. The argument is machine-checked on small
+  plans, and a TLAPS proof establishes a conditional safety theorem for
+  arbitrary plans over a transcription, under the assumptions in §5.1.
+  Eventual termination and transition-system refinement remain unproved.
 - A separate model of today's lifecycle has been checked against the real
   planner.
 - The prototype and the first craft-parts integration execute real projects
